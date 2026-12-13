@@ -1,9 +1,12 @@
-// The audio clock owns the tempo. Rendering only supplies the scale of the
-// world and the proximity of the moving sound sources.
+import { Orchestra } from './orchestra.js'
+import { separation } from './liftoff.js'
+
+// The audio clock owns the tempo. Physics supplies size, nearby sound
+// sources and the instant of separation from Earth.
 const hz = midi => 440*2**((midi-69)/12)
 const clamp01 = x => Math.min(1,Math.max(0,x||0))
 const scales = [.04,.58,2.4,3.6,7,13,19,52,170,1210,2500,175000,2200000,12742000]
-const tempos = [101,103,104,105,107,109,112,127,129,131,124,128,136,149]
+const tempos = [101,103,104,105,107,109,112,82,87,94,99,111,122,122]
 const gaps = {panic:.75,skid:.47,dispatch:2.2,guard:2.7,air:2.25,light:.13,heavy:.32,absorb:.12}
 // Partial strengths for the bowed strings, brass and hollow choir.
 const spectra = {
@@ -26,12 +29,13 @@ const surfaces = {
 // orchestral variations. Every chord contains only its root, third and fifth.
 function chord(n,third=3) { return [n,n+7,n+12,n+12+third,n+19] }
 const D=chord(38,4), A=chord(33,4), G=chord(31,4), Bm=chord(35)
-const Dm=chord(38), Bb=chord(34,4), F=chord(41,4), C=chord(36,4)
+const Dm=chord(38), Bb=chord(34,4), Eb=chord(39,4)
 const Gm=chord(31), Am=chord(33)
 const daylight=[D,A,Bm,G,D,Bm,G,A]
 const shadow=[Bm,G,D,A,Bm,G,A,Bm]
-const storm=[Dm,Bb,F,C,Gm,Bb,Am,Dm]
-const ascent=[Dm,Dm,Bb,Gm,F,C,Am,Dm]
+const storm=[Dm,Dm,Bb,Am,Gm,Dm,Bb,A]
+const ascent=[Dm,Dm,Gm,A,Dm,Bb,Eb,A]
+const cathedral=[Dm,Bb,Gm,Am,Dm,Gm,Bb,A]
 const melody=[
   [[0,4],[3,2],[6,3],[8,4],[12,3]],
   [[2,3],[5,2],[9,1],[13,2]],
@@ -68,6 +72,7 @@ export class Sound {
   nextSiren = 0
   constructor(settings) {
     this.settings = settings
+    this.ensemble=new Orchestra(this)
   }
   unlock() {
     if (!(window.AudioContext || window.webkitAudioContext)) return
@@ -87,6 +92,8 @@ export class Sound {
       this.coda.connect(master)
       this.terrain = a.createGain()
       this.terrain.connect(this.sfx)
+      this.air = a.createGain()
+      this.air.connect(this.sfx)
       this.music.connect(master)
       this.sfx.connect(master)
       this.echo = a.createDelay()
@@ -118,6 +125,18 @@ export class Sound {
         side.connect(room)
         return side
       })
+      // A wider pair of seats for low brass and the massed voices. Send
+      // them to the existing room so the picnic mix remains untouched.
+      const send=a.createGain()
+      send.gain.value=1.86
+      send.connect(room)
+      this.hall=[-.73,.73].map(pan=>{
+        const side=a.createStereoPanner()
+        side.pan.value=pan
+        side.connect(this.score)
+        side.connect(send)
+        return side
+      })
       this.noise = a.createBuffer(1,a.sampleRate,a.sampleRate)
       const data = this.noise.getChannelData(0)
       for (let i=0;i<data.length;i++) data[i] = 2*Math.random()-1
@@ -135,7 +154,8 @@ export class Sound {
     this.score.gain.setTargetAtTime(this.running?1:0,t,.02)
     this.coda.gain.setTargetAtTime(this.won?vol*this.settings.music/100:0,t,.025)
     this.sfx.gain.setTargetAtTime(vol*this.settings.effects/100,t,.02)
-    this.terrain.gain.setTargetAtTime(this.running&&!this.afterEarth?1:0,t,.008)
+    this.terrain.gain.setTargetAtTime(this.running&&!this.afterEarth&&this.lifting==null&&!this.inOrbit?1:0,t,.008)
+    this.air.gain.setTargetAtTime(this.running?1:0,t,.013)
   }
   play(active,reset=false) {
     this.running = active
@@ -150,11 +170,15 @@ export class Sound {
       this.beat = this.phase = this.streak = this.tension = 0
       this.previous = this.lastReact = -1
       this.won = this.afterEarth = this.fallen = false
+      this.lifting=null
+      this.inOrbit=false
+      this.ensemble.serial=0
       this.restUntil = this.driftIndex = this.previousWeight = 0
       this.phrase = this.lastChord = null
       this.bpm = tempos[0]
     }
     this.levels()
+    if (active && this.lifting!=null) this.pressure()
   }
   track(node,end,out) {
     node.stop(end)
@@ -253,7 +277,7 @@ export class Sound {
   }
   event(type,intensity=1) {
     const a = this.a
-    if (!a || this.afterEarth || !this.running || a.state!=='running' || this.settings.muted || !this.settings.effects) return
+    if (!a || this.lifting!=null || this.inOrbit || this.afterEarth || !this.running || a.state!=='running' || this.settings.muted || !this.settings.effects) return
     const t = a.currentTime, out = this.terrain
     if (!gaps[type] || intensity<.025 || t<this.cooldown[type]) return
     const fx = type==='light'||type==='heavy'||type==='absorb'
@@ -289,13 +313,51 @@ export class Sound {
       this.note(t+.035,hz(84+pitch),.132,.062*g,'sine',out,499)
     }
   }
+  // Run on the frame clock, not on a timeout. Pausing during the held
+  // breath cancels the remaining beats, then resumes at the same instant.
+  pressure() {
+    if(!this.a || !this.running || this.settings.muted) return
+    const now=this.a.currentTime
+    this.terrain.gain.setTargetAtTime(0,now,.085)
+    this.ensemble.fall(now,this.lifting)
+    const hush=now+Math.max(0,separation-.56-this.lifting)
+    this.score.gain.cancelScheduledValues(hush)
+    this.score.gain.setTargetAtTime(0,hush,.036)
+  }
+  lift(elapsed) {
+    if(this.inOrbit || this.afterEarth || this.won) return
+    const first=this.lifting==null
+    this.lifting=elapsed
+    if (first) {
+      this.ambience.fill(0)
+      this.nearby.fill(0)
+      if(this.a) this.cut(this.a.currentTime)
+      this.pressure()
+    }
+    if (elapsed<separation) return
+    this.lifting=null
+    this.inOrbit=this.fallen=true
+    this.bpm=57
+    this.beat=this.next=0
+    this.phrase=this.lastChord=Dm
+    if(!this.a) return
+    const t=this.a.currentTime
+    this.release(t+.004)
+    this.levels()
+    if(this.running && this.settings.effects && !this.settings.muted) {
+      this.ensemble.wind(t,1.38,1860,68,.18,.045,this.air)
+      this.note(t,116,1.89,.32,'sine',this.air,25,.014)
+    }
+    this.schedule()
+  }
   // The story is driven by size up to Earth, and by the actual bite after
   // that. A large diameter on its own never starts the quiet section.
   schedule() {
     const a = this.a
     if (!a || !this.running || this.won || this.settings.muted || a.state!=='running') return
     const now = a.currentTime
-    if (!this.afterEarth && this.settings.effects) this.traffic(now)
+    if(this.lifting!=null) return
+    if (!this.afterEarth && !this.inOrbit && this.settings.effects) this.traffic(now)
     if (!this.settings.music) return
     if (this.afterEarth) {
       if (this.next<now+.265) this.drift(Math.max(now+.01,this.next))
@@ -303,7 +365,7 @@ export class Sound {
     }
     const heat = this.tension
     const index = Math.min(tempos.length-2,Math.floor(heat))
-    const bpm = tempos[index]+(tempos[index+1]-tempos[index])*(heat-index)
+    const bpm = this.inOrbit ? 57+23*clamp01(heat-12) : tempos[index]+(tempos[index+1]-tempos[index])*(heat-index)
     this.bpm ??= bpm
     if (!this.next) this.next = now+.023
     // At skyline scale, cut the street rhythm short. A moment of silence,
@@ -329,13 +391,14 @@ export class Sound {
       // Keep the current voicing until the end of each bar. This also lets
       // the pickup accents harmonize with the music actually being heard.
       if (i===0 || !this.phrase) {
-        const progression = this.fallen ? (heat>=11?ascent:storm) : heat>=1?shadow:daylight
+        const progression = this.inOrbit ? cathedral : this.fallen ? (heat>=11?ascent:storm) : heat>=1?shadow:daylight
         this.lastChord = this.phrase || D
         this.phrase = progression[bar]
         this.changeAt = t
       }
       if (!this.fallen) this.street(t+(i%2?.11*step:0),step,i,bar,heat)
-      else this.surge(t,step,i,bar,heat)
+      else if(this.inOrbit) this.ensemble.orbit(t,step,i,bar,heat)
+      else this.ensemble.storm(t,step,i,bar,heat)
       this.next += step
       this.beat++
     }
@@ -395,51 +458,6 @@ export class Sound {
       for (const dt of [0,.25]) this.note(t+dt,hz(c[4]+24),.94,.042,'sine',this.echo)
     }
   }
-  surge(t,step,i,bar,heat) {
-    const c=this.phrase, out=this.score, side=this.sides
-    const drive=clamp01((heat-7)/6), time=16*step
-    const orbit=heat>=12, ocean=heat>=10
-    if (i===0) {
-      this.swell(t,c[0]-12,time,.104,'sine',out,c[0]-12,.055)
-      this.swell(t,c[0],time*.84,.119,'horn',side[0],c[0],.072)
-      for (const j of [2,3,4]) {
-        const n=c[j]+(j===4&&ocean?12:0)
-        this.swell(t,n,time,.052+.031*drive,ocean?'choir':'bow',side[j%2],n,.21)
-      }
-      if (this.beat===0 || bar===0 || bar===4) {
-        this.note(t,129,.87,.33,'sine',out,32)
-        this.hiss(t,.72,940,.1,out)
-      }
-    }
-    // A low 3+3+2 figure under a much slower brass phrase. The growing
-    // sense of scale comes from the register, articulation and dynamics.
-    if ([0,3,6,8,11,14].includes(i)) {
-      const n=c[i===6||i===14?1:0]
-      this.note(t,hz(n),step*5,.238,'triangle',out)
-      this.swell(t,n+12,step*1.78,.09,'bow',side[1],n+12,.05)
-    }
-    if ([0,8].includes(i) || (drive>.28 && i===6) || (orbit && i===13)) {
-      this.note(t,118,.395,.297,'sine',out,36)
-    }
-    if (i===4 || i===12 || (orbit && bar%2 && i===15)) {
-      this.note(t,181,.276,.154,'triangle',out,78)
-      this.hiss(t,.243,1390,.143,out)
-    }
-    if (i%2 && (drive>.3||i===7||i===15)) this.hiss(t,.076,4230,.04,out)
-    if (i===0 || i===10&&(bar%2||orbit)) {
-      for (const k of [0,1,3]) this.swell(t,c[k],step*(i?4:6),.085,'horn',side[k%2],c[k],.089)
-    }
-    if (heat>=8 && i%2===0) {
-      const k = [2,3,4,3,2,4,3,1][i/2], n=c[k]+(ocean?12:0)
-      this.swell(t,n,step*1.63,.045+.018*drive,'bow',side[i/2%2],n,.12)
-    }
-    if (orbit || bar%2===0) this.theme(t,i,bar,.082+drive*.022,1,'choir')
-    if (orbit && heat>12.4 && (i===0||i===8)) {
-      const n=c[i?4:3]+12
-      this.swell(t,n,time*.49,.058,'bow',side[1],n,.36)
-      this.swell(t,n+12,time*.48,.026,'sine',side[0],n+12,.4)
-    }
-  }
   drift(t) {
     const [root,fifth,star,span]=orbitals[this.driftIndex++%orbitals.length]
     const side=this.sides[this.driftIndex%2], other=this.sides[1-this.driftIndex%2]
@@ -461,7 +479,7 @@ export class Sound {
     const a=this.a
     if (!a || this.settings.muted || !this.settings.effects || !(ratio>0)) return
     const t=a.currentTime, weight=clamp01(ratio), since=t-this.previous
-    if (t<this.restUntil) return
+    if (t<this.restUntil || this.lifting!=null) return
     // A shower of crumbs makes one impact. A much larger object arriving
     // in the same frame can still put a single deeper accent under it.
     const accent=weight>.73 && this.previousWeight<.38
@@ -471,6 +489,17 @@ export class Sound {
     this.previousWeight=weight
     const volume=(.34+.66*Math.sqrt(weight))/(1+Math.min(this.streak,6)*.12)
     const chord=(t<this.changeAt?this.lastChord:this.phrase)||D
+    if ((this.tension>=7 || this.inOrbit) && !this.afterEarth) {
+      // Crumbs pop. Large structures buckle and roll, with a low octave
+      // of the live chord ringing underneath the contact.
+      const scale=clamp01((this.tension-7)/5)
+      const tail=.72+.42*weight+.29*scale
+      const gain=volume*(this.inOrbit?.56:.87)
+      this.ensemble.drum(t,gain,tail,this.sfx)
+      this.note(t+.022,hz(chord[0]+12),.52*tail,.107*gain,'triangle',this.sfx)
+      if (weight>.46) this.ensemble.wind(t,.47*tail,1340,162,.147*gain,.065,this.sfx)
+      return
+    }
     const key=[2,3,4,3,2,4][this.streak%6]
     const n=this.afterEarth ? [50,57,62,57][this.streak%4] : chord[key]+(this.tension<1?12:0)
     const f=hz(n)
@@ -495,7 +524,7 @@ export class Sound {
   }
   erode(kind,force) {
     const a = this.a
-    if (!a || this.afterEarth || !this.running || this.settings.muted || !this.settings.effects || !(force>0)) return
+    if (!a || this.lifting!=null || this.inOrbit || this.afterEarth || !this.running || this.settings.muted || !this.settings.effects || !(force>0)) return
     const t = a.currentTime
     if (t<this.nextErode || a.state!=='running') return
     const rand = Math.random, speed = Math.min(force,1)
@@ -550,14 +579,13 @@ export class Sound {
     if (!this.settings.music) return
     // All of the orchestral registers meet on one D minor chord at impact.
     // The upper voices fall away first. The long decay is followed by air.
-    for (const [j,n] of [26,38,45,50,57,62,65,69,74].entries()) {
-      const start=t+.08+j*.019
-      const voice=j<2?'sine':j<5?'horn':j<7?'bow':'choir'
-      this.swell(start,n,3.42-j*.191,j<3?.194:.118,voice,this.sides[j%2],n,.068)
+    this.ensemble.drum(t+.085,1.28,2.15)
+    this.swell(t+.09,26,3.54,.21,'sine',this.score,26,.054)
+    for (const [j,n] of [38,45,50,57,62,65,69,74].entries()) {
+      this.ensemble.voice(t+.086+j*.013,n,3.46-j*.185,j<3?.226:.139,
+        j<2?'brass':j<4?'bass':j<6?'alto':'cello',.091)
     }
-    for (const [j,n] of [62,65,69,74,81,86].entries()) {
-      this.note(t+.084+j*.074,hz(n),1.84,.132,'sine',this.echo,hz(n),.015)
-    }
+    this.ensemble.bell(t+.16,74,.112)
   }
   chime(won=false) {
     if (!this.a) return

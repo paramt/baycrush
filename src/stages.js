@@ -8,6 +8,7 @@ import { Forage } from './forage.js'
 import { Hinterland } from './hinterland.js'
 import { installFractures } from './fracture.js'
 import { horizon } from './round.js'
+import { escapeSize, flightTime, liftoff, separation } from './liftoff.js'
 
 // Install the local response after the town, its occupants and ordinary
 // routes exist. Tests and interactive games use the same simulation.
@@ -50,6 +51,7 @@ export const stages = [
 export function locationName(w,stage) {
   const {x,z,d}=w.player
   const title=stages[stage][3]
+  if (w.escape?.elapsed>=separation) return stages[3][3]
   for (const e of w.places) {
     if (e.dead || d<e.min || d>e.size*1.12 || !e.m.parts.length) continue
     const distance=w.globe ? w.globe.distanceSquared(w.player,e) : (x-e.x)**2+(z-e.z)**2
@@ -148,32 +150,48 @@ export function overlap(previous,dt) {
   return previous.next
 }
 
-export function survey(world,dt) {
+export function survey(world,dt,realTime=dt) {
   if (world.region===0 || world.region>=stages.length-1) return
   const size=world.player.d/world.end
   const coast=world.region===1
   if (size<(coast ? .27 : .68)) return
-  // Resolve the overlap even when the player coasts over empty water
-  // without growing. No frame should hold two maps indefinitely, or
-  // require eating more surface objects after leaving the atmosphere.
-  const t=coast ? clamp((size-.32)/.68,0,1) : clamp((size-.74)/.26,0,1)
+  if (!coast) {
+    if (world.started && size>=escapeSize) {
+      const flight=world.escape
+      world.escape=liftoff(flight ? flight.elapsed+realTime : 0,flight?.diameter ?? world.player.d)
+      world.blend=world.escape.reveal
+      world.finished=world.escape.elapsed>=flightTime
+    }
+    overlap(world,dt)
+    return
+  }
+  // Resolve the overlap even when the player coasts over empty water.
+  const t=clamp((size-.32)/.68,0,1)
   const amount=t*t*(3-2*t)
-  world.globeContact=coast && amount>=.62
-  if (world.started && (world.globeContact || (!coast && size>=.74))) {
-    world.crossing=Math.min(1,(world.crossing||0)+dt/(coast?4.5:2.45))
+  world.globeContact=amount>=.62
+  if (world.started && world.globeContact) {
+    world.crossing=Math.min(1,(world.crossing||0)+dt/4.5)
     world.departure=world.crossing**2*(3-2*world.crossing)
   }
   world.blend=1-(1-amount)*(1-(world.departure||0))
   if (world.blend>=1) world.finished=true
   overlap(world,dt)
-  if (coast) {
-    // Conserve speed on screen as the geographic grid foreshortens.
-    // Both steering and rendering use the same metres per map unit.
-    const latitude=world.next.player.z*(2*Math.PI/circumference)
-    const longitudeScale=Math.max(.26,Math.abs(Math.cos(latitude)))
-    world.mx=1+world.blend*(longitudeScale*degree/88000-1)
-    world.mz=1+world.blend*(degree/111000-1)
-  }
+  // Conserve speed on screen as the geographic grid foreshortens.
+  const latitude=world.next.player.z*(2*Math.PI/circumference)
+  const longitudeScale=Math.max(.26,Math.abs(Math.cos(latitude)))
+  world.mx=1+world.blend*(longitudeScale*degree/88000-1)
+  world.mz=1+world.blend*(degree/111000-1)
+}
+
+// Physics, orbiting bodies, trails and bite animations share the slow
+// clock. Inputs remain live. Only the lift itself advances in real time.
+export function advance(w,dx,dz,seconds) {
+  const dt=Math.min(.09,seconds)*(w.escape?.speed ?? 1)
+  const steps=Math.max(1,Math.ceil(dt*36))
+  if (w.terrain) w.terrain.dug=0
+  for(let j=0;j<steps;j++) w.step(dx,dz,dt/steps)
+  survey(w,dt,seconds)
+  return dt
 }
 
 export function atScale(stage,previous) {

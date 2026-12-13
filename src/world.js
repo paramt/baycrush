@@ -109,7 +109,7 @@ export class World {
     const d = p.d
     this.t += dt
     if (dx || dz) this.started = true
-    const accel = 1 - Math.exp(-dt * 15)
+    const accel = 1 - Math.exp(-dt * 15 / (this.escape?.speed ?? 1))
     const speed = this.pace(d) / Math.max(1, Math.hypot(dx,dz))
     p.vx += (dx*speed-p.vx)*accel
     p.vz += (dz*speed-p.vz)*accel
@@ -117,10 +117,10 @@ export class World {
     if (this.globe) this.globe.move(p,stepX,stepZ)
     else { p.x+=stepX; p.z+=stepZ }
     for (const e of this.movers) if (!e.dead) e.update(e,this.t,dt,d)
-    if (this.terrain) this.terrain.step(this, Math.hypot(stepX,stepZ))
+    if (this.terrain) this.terrain.step(this, this.escape?.airborne ? 0 : Math.hypot(stepX,stepZ))
     this.explore?.step(this,dt)
     this.response?.step(this,dt)
-    if (this.started && !this.globeContact) this.collect()
+    if (this.started && !this.globeContact && !this.escape?.airborne) this.collect()
     this.terrain?.tide?.step(this)
     // Mass is conserved even when an entire block disappears at once.
     // Cap logarithmic zoom speed so the camera travels through every scale.
@@ -128,7 +128,8 @@ export class World {
     const zoom=this.region===1 && d>=this.end*.3 ? .35 : !this.goal && d>=this.end*.68 ? .47 : .78
     p.d+=Math.min(gain,d*Math.expm1(zoom*dt))
     if (this.heading) this.yaw = this.heading(p.d)
-    if (!this.goal && p.d >= this.end) this.finished = true
+    if (this.escape) p.d=Math.min(p.d,this.end)
+    else if (!this.goal && p.d >= this.end) this.finished = true
   }
   collect() {
     const p=this.player, d=p.d

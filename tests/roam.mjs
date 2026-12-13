@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { atScale, overlap, survey } from '../src/stages.js'
+import { atScale, overlap, survey, advance } from '../src/stages.js'
+import { flightTime, separation } from '../src/liftoff.js'
 import { horizon, fromOrbit } from '../src/round.js'
 import { circumference as lap, degree } from '../src/globe.js'
 
@@ -133,7 +134,7 @@ assert.equal(launched.chart,atlas.globe.grid)
 const empty=atScale(2)
 arrive(empty,empty.end*.79,-154*degree,8*degree)
 empty.started=true
-for (let i=0;i<155;i++) {
+for (let i=0;i<=Math.ceil(flightTime*60)+1;i++) {
   const last=empty.blend || 0
   survey(empty,1/60)
   assert(empty.blend>=last)
@@ -141,6 +142,34 @@ for (let i=0;i<155;i++) {
 assert(empty.finished && empty.blend===1 && empty.player.d<empty.end)
 const takeoff=horizon(empty), over=fromOrbit(atScale(3,empty))
 for(const key of ['cx','cy','cz','r','tilt'])assert(Math.abs(takeoff[key]-over[key])<1e-7,key)
+// Even a huge last bite must leave time for the held breath. Test three
+// frame rates, including the instant that control passes to space.
+for(const hz of [12,30,90]) {
+  const w=atScale(2)
+  arrive(w,w.end*.745,-125*degree,-34*degree)
+  w.mass=(w.end*1.7)**3
+  let exposed=0, seconds=0
+  while(!w.finished && seconds<flightTime+1) {
+    const before=w.t
+    const dt=advance(w,seconds<1.8 ? 1:-1,0,1/hz)
+    assert(Math.abs(w.t-before-dt)<1e-8)
+    seconds+=1/hz
+    if(w.escape.elapsed>2.43 && w.escape.elapsed<separation) {
+      assert(w.escape.speed<.06 && w.player.vx<0,'slow physics must still accept turns')
+      exposed++
+    }
+    if(w.escape.elapsed<flightTime) assert(!w.finished)
+  }
+  assert(exposed && w.finished && seconds>=flightTime && seconds<flightTime+2.1/hz)
+  assert(w.t<seconds*.45 && w.escape.speed===1 && w.blend===1)
+  const horizonAtExit=horizon(w)
+  const space=atScale(3,w)
+  assert.equal(space.mass,w.mass)
+  assert.equal(w.player.vx,space.player.vx)
+  const entry=fromOrbit(space)
+  for(const key of ['r','cx','cy','cz','tilt','lon','lat','bc','bs'])
+    assert(Math.abs(horizonAtExit[key]-entry[key])<1e-7,key)
+}
 const space=atScale(3)
 cross(space,3300000,32590000,0,1,0)
 arrive(space,4000000,510000000,-160000000)

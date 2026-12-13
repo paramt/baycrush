@@ -368,7 +368,7 @@ export class Response {
     for (const e of this.units) {
       if (e.dead || hypot(e.x-p.x,e.z-p.z)>10*d) e.hidden=true
     }
-    this.dispatch(w)
+    if (!w.escape) this.dispatch(w)
     for (const e of this.units) {
       if (e.hidden || e.dead) continue
       const age=w.t-e.born

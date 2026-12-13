@@ -6,6 +6,7 @@ import { Debris } from './debris.js'
 import { ResponseFX } from './response-fx.js'
 import { voxelModel } from './voxel-model.js'
 import { Hero } from './hero.js'
+import { escapeDebris } from './escape-fx.js'
 import { randomFrom } from './world.js'
 
 const colors = new Map()
@@ -239,11 +240,14 @@ export class View {
     const win=T.MathUtils.smoothstep(transition,.61,.96)
     const lift=T.MathUtils.smoothstep(d,860000,2200000)
     const bend=T.MathUtils.smoothstep(d,134000,590000)
-    const angle=.955-.27*w.yaw-.385*bend+.52*lift
+    const flight=this.motion && w.escape
+    const hold=flight?.hold || 0, wave=flight?.wave || 0
+    const angle=.955-.27*w.yaw-.385*bend+.52*lift-.235*hold+.078*wave
     const camera=this.camera
     let span=6.65-1.2*lift
     if(this.motion) {
-      span*=1+this.speed*.072
+      // Draw close as the beat stretches, then open out on the chord.
+      span*=(1+this.speed*.072)*(1-.237*hold+.42*wave)
       const peak=this.swallow.find(f=>f.earth || f.sun)
       if(peak)span*=1-.255*Math.sin(Math.PI*Math.min(1,peak.age/peak.duration))**2
     }
@@ -267,57 +271,71 @@ export class View {
       // The two scales resolve on the same set of columns. Only the
       // initial change of lattice needs a short antialiasing pass.
       const seam=T.MathUtils.smoothstep(mix,0,.09)
-      if(seam<1) this.layer(w,dt,-1,span,angle,dist,win,false)
-      this.layer(w,seam<1?0:dt,seam,span,angle,dist,win,false,w.next)
-    } else if (mix>0) {
-      this.layer(w,dt,-1,span,angle,dist,win,false)
-      this.layer(w.next,0,mix,span,angle,dist,win,true)
-    } else this.layer(w,dt,1,span,angle,dist,win,false)
+      if(seam<1) this.layer(w,dt,-1,span,angle,dist,win)
+      this.layer(w,seam<1?0:dt,seam,span,angle,dist,win,w.next)
+    } else this.layer(w,dt,1,span,angle,dist,win)
     const pulse=this.motion && !w.finished ? w.response?.pulse || 0:0
     this.hero.animate({vx:p.vx*cY+p.vz*sY,vz:p.vz*cY-p.vx*sY},this.clock,
       this.pop,angle,win,pulse,this.inhale,this.recoil)
+    if (flight) {
+      this.hero.orbit.scale.multiplyScalar(1-.16*hold+.61*wave)
+      this.hero.flare.material.opacity+=.25*hold+.54*wave
+      this.hero.body.rotation.z+=.18*hold-.23*wave
+      this.hero.shade.visible=false
+    }
     const offset=.139*span*win
     this.hero.group.position.set(0,offset*Math.cos(angle),-offset*Math.sin(angle))
     this.renderer.clearDepth()
     this.renderer.render(this.foreground,camera)
   }
 
-  layer(w,dt,blend,span,angle,dist,win,preview,chart=null) {
+  layer(w,dt,blend,span,angle,dist,win,chart=null) {
     const p=w.player, d=p.d, camera=this.camera
     const cY=Math.cos(w.yaw),sY=Math.sin(w.yaw)
-    const ground=preview?cameraFloor(w):this.ground
+    const ground=this.ground
     const globe=chart?horizon(chart):w.globe?horizon(w):null
+    const flight=this.motion && w.escape
+    const hold=flight?.hold || 0, wave=flight?.wave || 0
+    const orbit=w.escape && w.blend>0 ? w.next : null
+    // Stretch the gap between the ring and the limb on the first
+    // orbital chord, then settle onto the exact orbital coordinates.
+    if (wave) {
+      globe.cx-=1.27*wave
+      globe.cy-=.33*wave
+    }
     const space=w.ground===null
     const r=this.renderer
     const dusk=T.MathUtils.smoothstep(Math.log(d),1.4,5.2)
-    this.sun.intensity=chart?2.21+.82*w.blend:space||globe?3.03:2.84-.63*dusk
-    this.sky.intensity=space?1.25:1.6-.12*dusk
+    this.sun.intensity=chart?2.21+.82*w.blend:space||globe?3.03-1.87*hold+1.34*wave:2.84-.63*dusk
+    this.sky.intensity=space?1.25:1.6-.12*dusk-.91*hold-(orbit ? .23*w.blend : 0)
     this.scene.fog=w.heading && !chart?this.haze:null
     this.haze.near=dist+span*(1.1-1.65*w.yaw)
     this.haze.far=dist+span*1.59
     const quiet=w.earth?.dead?T.MathUtils.smoothstep(w.t-w.eclipse,.78,4.1):0
     this.stars.visible=space||!!globe
-    this.stars.material.uniforms.power.value=.85-quiet*.58
+    this.stars.material.uniforms.power.value=.85-quiet*.58-.45*hold+.65*wave
     r.setClearColor(this.stars.visible?(quiet?this.night.copy(this.blue).lerp(this.black,quiet):this.blue):rgb(w.ground),1)
     this.air.visible=false
     const v=this.vox
     v.reset()
     v.mesh.rotation.y=w.yaw
     if (globe||w.earth && !w.earth.dead) {
-      const g=globe || (preview?w.facing:fromOrbit(w))
+      const g=globe || fromOrbit(w)
       if (Math.abs(g.cx)<g.r+11 && Math.abs(g.cz)<g.r+11) {
         drawGlobe(v,chart||w,g,camera,this.clock,chart?w:null)
-        this.air.show(g.cx,g.cy,g.cz,g.r)
+        this.air.show(g.cx,g.cy,g.cz,g.r,false,1+.8*hold+1.3*wave)
       }
     } else if(w.terrain) w.terrain.draw(v,w,ground,span,camera.aspect,angle,dist)
     const ca=Math.cos(angle),sa=Math.sin(angle),lens=span*.5/dist
-    for (const source of chart?[w,chart]:[w]) for (const e of source.entities) {
+    // One Earth and depth buffer throughout liftoff. The moons enter
+    // around the limb in the same frame as the last surface objects.
+    for (const source of chart || orbit ? [w,chart || orbit]:[w]) for (const e of source.entities) {
       if (win===1) break
       if (e.terrain || e.dead || e.earth || e.hidden || d<e.min || d>e.max) continue
       let m=e.m
       while (m.far && d>=m.farAt) m=m.far
       const s=e.scale/d
-      let x=(e.x-p.x)/d,z=(e.z-p.z)/d,y=(e.y-ground)/d
+      let x=(e.x-source.player.x)/d,z=(e.z-source.player.z)/d,y=(e.y-ground)/d
       let scale=s*(1-win)
       const radius=m.extent*s
       let frame
@@ -329,7 +347,7 @@ export class View {
         z*=w.mz
         y-=(x*x+z*z)/(2*globe.r)
         scale*=1-T.MathUtils.smoothstep(w.blend,.36,1)
-      } else if (globe) {
+      } else if (globe && source!==orbit) {
         frame=tangent(globe,e.x,e.z)
         const facing=frame[3]*(camera.position.x-globe.cx)+frame[4]*(camera.position.y-globe.cy)+frame[5]*(camera.position.z-globe.cz)
         if (facing<globe.r-.45) continue
@@ -341,10 +359,10 @@ export class View {
         x=frame[9]; z=frame[11]; y+=frame[10]
         scale*=1-T.MathUtils.smoothstep(globe.flight,.78,1)
         if(chart && !e.coast) scale*=T.MathUtils.smoothstep(w.blend,.17,.94)
-      } else if (space && !e.goal) {
-        if (preview) scale*=T.MathUtils.smoothstep(w.facing.flight,.61,1)
+      } else if ((space || source===orbit) && !e.goal) {
+        if (source===orbit) scale*=w.blend
         if (!e.outer) {
-          const retreat=w.earth.dead?T.MathUtils.smoothstep(w.t-w.eclipse,0,1.65):0
+          const retreat=source.earth.dead?T.MathUtils.smoothstep(source.t-source.eclipse,0,1.65):0
           scale*=(1-retreat)*(.16+.84*T.MathUtils.smoothstep(e.size/d,.025,.15))
         }
         if(e.outer) scale*=T.MathUtils.smoothstep(e.age,0,.52)
@@ -369,12 +387,13 @@ export class View {
         v.frame=null
       } else v.model(voxelModel(m,pixels),x,y-sink,z,scale,e.ry)
       v.glow=0
-      if (e.kit && !w.finished) this.responseFX.equipment(v,w,e,x,y-sink,z,scale,this.motion)
+      if (e.kit && !w.finished && !w.escape?.airborne) this.responseFX.equipment(v,w,e,x,y-sink,z,scale,this.motion)
     }
     // A bite in progress spans both views, but ages only once per frame.
     digest(this,w,dt)
-    if (!preview) this.debris.draw(v,w,ground,dt)
+    this.debris.draw(v,w,ground,dt)
     this.responseFX.draw(v,w,ground,this.renderer.domElement.height,this.motion)
+    if (flight) escapeDebris(v,globe,flight,angle)
     v.flush()
     this.light.render(r,this.scene,camera,space||!!globe,blend)
   }

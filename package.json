@@ -11,6 +11,7 @@
     "test:chaos": "node tests/chaos.mjs && node tests/score.mjs",
     "test:scenes": "node tests/scenes.mjs",
     "test:browser": "node tests/browser.mjs && node tests/journey.mjs",
+    "test:flight": "node tests/flight.mjs",
     "test:offline": "node tests/browser.mjs --offline"
   },
   "dependencies": {

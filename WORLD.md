@@ -53,7 +53,15 @@ Pigeons can notice a close approach at about 5 cm. They turn, flap away and sett
 
 Each unit occupies an ordinary food slot in the simulation. Some vehicles are exaggerated at map scale to keep them visible. Units far outside the camera can be recalled and their slots reused, with at most 42 in play. Shots, sparks, contrails and smoke have short, independent lifetimes. Hits only produce light and sound. No response state changes the player's velocity or subtracts mass.
 
-The Web Audio score in src/sound.js follows diameter on a logarithmic scale. A D major picnic melody moves toward B minor. At 52 m, a short rest gives way to a D minor orchestral entrance. Strings, brass and choir build to a single chord timed to the Earth bite. After a long decay the beat disappears. Widely spaced fifths and isolated high notes carry the player to a quiet final chord at the Sun. Space has no responders, shots or radio. Sirens, rotors and engines respond to distance in the city. They share the effects slider with terrain and pickup sounds. Ground erosion retains its separate 0.28 gain multiplier.
+The Web Audio score in `src/sound.js` follows diameter on a logarithmic scale. A D major picnic melody moves toward B minor. At 52 m, a short rest gives way to a D minor orchestral entrance. The heartbeat starts at 82 BPM. The opening melody moves into low brass, and a cable-car bell sounds twice in the distance. Bow strokes and rising voices build toward 122 BPM. `src/orchestra.js` uses separate stereo voices, formants, vibrato and filtered noise. Large pickups have a low impact tuned to the harmony. Sirens, rotors and engines share the effects slider with terrain and pickup sounds. Ground erosion retains its separate 0.28 gain multiplier.
+
+### Leaving gravity
+
+At 1,628 km the simulation and the score follow a single 5.4-second sequence in `src/liftoff.js`. Real time drives the camera and the cue. Movement, orbital bodies, bites, trails and growth slow together to 4.5% speed. Steering still responds to input in real time. Even a very large last bite leaves room for the whole sequence. The game carries excess mass into orbit.
+
+The last heartbeat stretches out. A brief silence ends 3.12 seconds into the sequence, when the camera pulls back and a choir and organ enter at 57 BPM. The Earth, its wounds and the incoming satellites share a depth buffer. Pausing stops the sequence and cancels outstanding beats. Resuming schedules only the remaining cues.
+
+The heartbeat builds again as Earth comes within reach. The final D minor chord lands on the Earth bite. After a long decay the beat disappears. Widely spaced fifths and isolated high notes carry the player to a quiet final chord at the Sun. Space has no responders, shots or radio.
 
 ## Rendering
 

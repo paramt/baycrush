@@ -1,7 +1,7 @@
 import { clamp, sizeText } from './world.js'
 import { View } from './view.js'
 import { Sound } from './sound.js'
-import { stages, atScale, locationName, survey } from './stages.js'
+import { stages, atScale, locationName, advance } from './stages.js'
 import { icon } from './icons.js'
 import { logo } from './logo.js'
 import { Bay } from './bay.js'
@@ -73,6 +73,9 @@ function showMenu(visible) {
 
 function sizeHUD() {
   const d = world.player.d
+  if (world.escape || ui.hud.style.opacity) {
+    ui.hud.style.opacity=world.escape ? 1-world.escape.pull : ''
+  }
   const label = sizeText(d)
   if (label!==lastSize) ui.size.textContent = lastSize = label
   if (phase===0 && d>=4 && sound.phase===0) {
@@ -82,7 +85,11 @@ function sizeHUD() {
   }
   // Avoid flickering between nearby names along a winding shoreline.
   const place=locationName(world,phase)
-  if (place!==candidate) {
+  if (world.escape && place==='Outer Space' && candidate!==place) {
+    // The HUD is still dark when the planet lets go. Change the pin now
+    // so the last continent cannot reappear over the satellite belt.
+    announce(place)
+  } else if (place!==candidate) {
     candidate=place
     candidateSince=world.t
   } else if (world.t-candidateSince>.34 && ui.level.textContent!==place) {
@@ -190,14 +197,14 @@ function frame(now) {
     previousFrame = now
   }
   if (!playing) return
-  const dt = clamp((now-previousFrame)*.001,0,.09)
+  const seconds = clamp((now-previousFrame)*.001,0,world.escape ? .5 : .09)
   previousFrame = now
   if (world.finished && phase===stages.length-1) {
-    const t = Math.min(1,(transition+=dt)/3.24)
+    const t = Math.min(1,(transition+=seconds)/3.24)
     if (t>.55) {
       ui.hud.hidden = $('.tools').hidden = true
     }
-    view.render(world,dt,t)
+    view.render(world,seconds,t)
     if (t>=1) {
       canContinue = false
       showDialog('won')
@@ -207,16 +214,12 @@ function frame(now) {
   const [u,v] = movement()
   const c = Math.cos(world.yaw), s = Math.sin(world.yaw)
   const dx = u*c-v*s, dz = u*s+v*c
-  if (world.started) time += dt
-  // Bound displacement per step to keep collision detection reliable even
-  // on slower devices or a heavily loaded city frame.
-  const substeps = Math.max(1, Math.ceil(dt*36))
-  if (world.terrain) world.terrain.dug = 0
-  for (let j=0;j<substeps;j++) world.step(dx,dz,dt/substeps)
+  if (world.started) time += seconds
+  const dt=advance(world,dx,dz,seconds)
   sound.react(world.player.d,world.response.audio)
+  if (world.escape) sound.lift(world.escape.elapsed)
   if (world.terrain?.dug) sound.erode(world.terrain.kind, Math.min(1, Math.hypot(dx,dz)))
   if (world.started && phase===0) ui.tips.style.opacity = 0
-  survey(world,dt)
   sizeHUD()
   view.render(world,dt)
   if (world.finished && phase<stages.length-1) enter(phase+1,world)

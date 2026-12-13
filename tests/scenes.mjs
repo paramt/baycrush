@@ -46,7 +46,7 @@ try {
   await page.route(url, route=>route.fulfill({contentType:'text/html',body:'<body style="margin:0;background:#131f25"><canvas></canvas></body>'}))
   await page.goto(url)
   await page.evaluate(async()=>{
-    const [{World},{View},{stages,survey}]=await Promise.all(['world','view','stages'].map(m=>import('/src/'+m+'.js')))
+    const [{World},{View},{stages,survey},{liftoff}]=await Promise.all(['world','view','stages','liftoff'].map(m=>import('/src/'+m+'.js')))
     const v = new View(document.querySelector('canvas'))
     window.sim = (a,d,x,z,f)=>{
       const [build,,end] = stages[a]
@@ -70,6 +70,11 @@ try {
         for(const part of v.swallow) part.age+=1/60
         for(const spark of v.sparks) spark.age+=1/60
         for(const hit of v.hits) hit.age+=1/60
+      }
+      if(a===2 && d===1870000) {
+        w.started=true
+        w.escape=liftoff(3.86,d)
+        v.motion=true
       }
       survey(w,1/60)
       const t=performance.now()

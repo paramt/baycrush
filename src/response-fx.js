@@ -181,7 +181,7 @@ export class ResponseFX {
   }
   draw(v,w,ground,height,motion) {
     const r=w.response
-    if (r && r.region<3 && !w.finished) {
+    if (r && r.region<3 && !w.finished && !w.escape?.airborne) {
       r.crowd?.draw(v,w,ground,motion)
       for (const e of r.units) if (!e.dead && !e.hidden) this.trails(v,w,e,ground)
       this.collapse(v,w,ground)

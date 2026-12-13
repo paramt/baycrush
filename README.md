@@ -6,7 +6,9 @@ The first pigeons flutter out of your way while you're still small enough to hid
 
 Explore the towers of SoMa, the Mission Bay waterfront and the campuses around the South Bay. Take a bite out of Apple Park, carve a second opening to the Pacific or follow the Sierra Nevada from Yosemite to Lake Tahoe. Water spreads through connected channels. An inland excavation stays dry until the sea reaches it. As the horizon curves, the western landmarks stay in place and the rest of the world comes into view.
 
-Listen for the picnic tune turning minor, the first orchestral downbeat over the skyline and the choir in orbit. Swallow Earth and the orchestra falls silent. Drift through the outer planets and **eat the Sun to win**. Short radio captions follow the city response even with audio muted. Turning off camera effects removes impact shake.
+Listen for the cable-car bell to return over a heartbeat as the city shrinks. Low brass takes over the picnic tune and the strings climb higher. As you leave Earth's gravity, everything slows and the music falls silent for a moment. You can still steer. The choir enters as you break free. Swallow Earth to silence the orchestra, then drift through the outer planets and **eat the Sun to win**.
+
+Short radio captions follow the city response even with audio muted. Turning off camera effects removes impact shake, the extra camera sweep and the burst of particles at liftoff.
 
 Open **[dist/Baycrush.html](dist/Baycrush.html)** in a WebGL 2 browser to play offline. The single file includes the live Golden Gate scene, game, music and fonts. If you have the source alone, run `npm ci` and `npm run build` to create it.
 
@@ -24,8 +26,9 @@ Explore in any direction, even when you're still tiny. The readout shows diamete
 Use a current Node.js release with npm. Run `npm run dev` to play [Baycrush on port 5175](http://127.0.0.1:5175/). The standard production build is in `dist/index.html` with its accompanying assets. The portable edition is assembled separately from that same build.
 
 - `npm test` exercises voxel geometry, partial destruction, erosion, crowds, the music scheduler and growth through the final Sun collision. It also checks office and landmark placement, floods a cut across San Francisco, revisits eaten objects and checks screen-relative steering across both poles.
-- `npm run test:chaos` checks fifteen encounters in the browser and renders the score from the picnic through the ending. Run `node tests/score.mjs --preview` for a 56-second audio sample in the temporary folder.
-- `npm run test:browser` covers UI, audio, touch and an accelerated end-to-end run.
+- `npm run test:chaos` checks fifteen encounters in the browser and renders the score from the picnic through the ending. Run `node tests/score.mjs --preview` for a 64-second stereo preview in the temporary folder.
+- `npm run test:browser` covers UI, audio, touch and an accelerated end-to-end run with real-time liftoff, pause and resume.
+- `npm run test:flight` checks the live mix against the camera timing. Add `-- --capture` to save 24 fps frames and 44.1 kHz stereo PCM in a new temporary folder.
 - `npm run test:scenes` renders repeatable views from the picnic through the Sun, including the half bridge and each change of scale.
 - `npm run test:offline` runs the browser controls against the standalone file with networking disabled. Build the game first.
 

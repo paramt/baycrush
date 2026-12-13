@@ -7,13 +7,15 @@ const simulation = `
 import {horizon,tangent} from './round.js'
 window.eclipsed = () => world.earth?.dead && sound.afterEarth && !world.finished
 window.currentRegion = () => phase
+window.flight = () => [world.escape?.elapsed,world.escape?.speed,sound.inOrbit,sound.bpm]
 window.runTo = (limit,untilEarth=false) => {
   const w = world, p = w.player
   // Photograph the bend before the timed crossing starts. The player
   // can keep moving across empty ocean without having to grow again.
-  if (limit==='overlap') limit=w.end*(w.region===1?.64:.775)
+  const ascent=limit==='overlap' && w.region===2
+  if (limit==='overlap') limit=ascent ? Infinity : w.end*(w.region===1?.64:.775)
   let next = 0, angle = 0
-  while(!w.finished && w.t<230 && p.d<limit && (!untilEarth || !w.earth.dead)) {
+  while(!w.finished && w.t<230 && p.d<limit && (!untilEarth || !w.earth.dead) && !(ascent && w.escape)) {
     if(w.t>=next) {
       let best = Infinity
       const surface=w.globe && horizon(w)
@@ -35,8 +37,8 @@ window.runTo = (limit,untilEarth=false) => {
     for(const part of view.swallow) part.age+=1/36
     for(const part of view.sparks) part.age+=1/36
     for(const part of view.hits) part.age+=1/36
-    w.step(Math.cos(angle),Math.sin(angle),1/36)
-    survey(w,1/36)
+    advance(w,Math.cos(angle),Math.sin(angle),1/36)
+    if(w.escape) sound.lift(w.escape.elapsed)
     time+=1/36
   }
   return [phase, p.d, w.count, w.t, w.finished, w.blend??0]
@@ -84,6 +86,27 @@ try {
     if(stage!=='Outer Space') {
       const next=await page.evaluate(()=>window.runTo('overlap'))
       assert(!next[4])
+      if(region===2) {
+        // Let the actual RAF loop, settings and live audio clock own the
+        // entire flight. A paused frame cannot skip the musical release.
+        await page.waitForFunction(()=>window.flight()[0]>=.92)
+        await page.keyboard.press('Escape')
+        const held=await page.evaluate(()=>window.flight())
+        assert(held[1]<.2 && !held[2])
+        await page.waitForTimeout(490)
+        assert.deepEqual(await page.evaluate(()=>window.flight()),held)
+        await page.keyboard.press('Escape')
+        await snap('approach-2')
+        await page.waitForFunction(()=>window.flight()[2])
+        const release=await page.evaluate(()=>window.flight())
+        assert(release[0]>=3.12 && release[3]<70)
+        console.log('slow motion and separation',held,release)
+        await snap('separation')
+        await page.waitForFunction(()=>window.currentRegion()===3)
+        assert.equal(await page.locator('#level').textContent(),'Outer Space')
+        await snap('orbit-entry')
+        continue
+      }
       if(region>0) assert(next[5]>0 && next[5]<1)
       await snap('approach-'+next[0])
     }

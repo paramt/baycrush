@@ -20,9 +20,10 @@ const cell=new Float64Array(12)
 // the Earth off its left shoulder, exactly where the orbital flight begins.
 export function horizon(w) {
   const {x,z,d}=w.player
-  const depart=w.departure || 0
-  const flight=T.MathUtils.lerp(smooth(d,940000,2200000),1,depart)
-  const radial=T.MathUtils.lerp(smooth(d,590000,2200000),1,depart)
+  const depart=w.escape?.bend ?? 0
+  const anchor=w.escape?.diameter ?? d
+  const flight=T.MathUtils.lerp(smooth(anchor,940000,2200000),1,depart)
+  const radial=T.MathUtils.lerp(smooth(anchor,590000,2200000),1,depart)
   const r=T.MathUtils.lerp(1/radians,6371000,radial)/d
   const tilt=(PI*.5+atan2(1.3,7.7))*flight
   const offset=T.MathUtils.lerp(r,hypot(7700000,1300000)/d,flight)
