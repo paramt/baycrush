@@ -1,7 +1,7 @@
 // Sample responses in the live game without shipping test shortcuts.
 // Freeze diameter only while establishing the shot, using normal world steps
 // for the people, vehicles, terrain, sound events, and character collisions.
-import { browser, capturePath } from './chromium.mjs'
+import { gameUrl, browser, capturePath } from './chromium.mjs'
 import assert from 'node:assert/strict'
 const preview = `
 window.encounter = (map,d,x,z,seconds,vx,vz) => {
@@ -62,7 +62,7 @@ try {
     const response=await route.fetch()
     await route.fulfill({response,body:await response.text()+'\n'+preview})
   })
-  await page.goto('http://127.0.0.1:5173/',{waitUntil:'networkidle'})
+  await page.goto(gameUrl,{waitUntil:'networkidle'})
   await page.click('[data-action=play]')
   let tension=-1
   for (const [name,...args] of cases) {

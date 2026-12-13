@@ -1,3 +1,4 @@
+import { randomFrom } from './world.js'
 import { climate, land } from './planet-map.js'
 
 const TAU = Math.PI*2, km = 1000
@@ -93,11 +94,7 @@ function comet(w,i) {
 }
 
 export function orbit(w) {
-  w.setup({ground:null,pace:()=>2.74,start:[-8720*km,3660*km],bounds:[-33000*km,-33000*km,33000*km,33000*km],
-    constrain(x,z) {
-      const k=Math.min(1,32600*km/Math.hypot(x,z))
-      return [x*k,z*k]
-    }})
+  w.setup({ground:null,pace:()=>2.74,start:[-8720*km,3660*km]})
   w.add(earth(w),{name:'Earth',size:12742*km,scale:12742*km,goal:true,radius:3400*km,
     y:1300*km,update(e,t){e.ry=.19*Math.sin(.14*t);e.y=(1300+90*Math.sin(t*.7))*km}})
   // This is a compressed celestial neighbourhood. Actual moon and planet
@@ -159,5 +156,205 @@ export function orbit(w) {
     if([1,2,3,9,10,11].includes(i)) continue
     const diameter=5500+w.random()*2360
     place(comets[i%3],'Great Comet',diameter,28300,TAU*i/16,-.009,1.6,diameter*.86)
+  }
+  w.explore=new OuterSpace(w)
+}
+
+// The inner orbits are composed by hand. Beyond them each patch of space
+// owns a small, independently seeded system. Positions are functions of
+// absolute world time, so revisiting a system resumes its motion exactly.
+const cell = 24000*km
+
+function fragment(w,palette) {
+  const m=w.model(), u=1/9, fracture=w.random()*TAU
+  for(let i=-4;i<=4;i++) for(let k=-4;k<=4;k++) {
+    const q=16.5-i*i-k*k*1.19+4*w.random()-1.8
+    if(q<=0) continue
+    const h=Math.floor(Math.sqrt(q)*.73), offset=Math.round(.24*i+.6*Math.sin(k+fracture))
+    const seam=Math.abs(k*.8-i*.37+Math.sin(fracture+i))<.8
+    const c=seam?palette[3]:palette[Math.floor(w.random()*3)]
+    m.box(i*u,offset*u,k*u,u,(1+h*2)*u,u,c)
+  }
+  return m
+}
+
+function iceTail(w,warm) {
+  const m=w.model(), p=warm?[0xe4cbb6,0xb79389,0x846b77]:[0xd5e3e5,0x96b4bf,0x617d94]
+  m.box(0,0,0,.51,.39,.41,p[1]).box(.08,.01,0,.41,.31,.46,p[0])
+    .box(.23,0,0,.24,.24,.28,p[0]).box(0,.2,0,.17,.09,.24,p[0])
+  for(let j=0;j<12;j++) {
+    const y=w.random()*.33-.165,z=w.random()*.35-.175,s=.046+w.random()*.081
+    const l=.33+.69*w.random()
+    m.box(-l/2,y,z,l,s,s,p[j%2])
+      .box(-l-.119,y,z,.23,s*.76,s*.76,p[2])
+      .box(-l-.32-w.random()*.19,y,z,.09,s*.65,s*.65,p[1])
+  }
+  return m
+}
+
+// A moon far below the player's scale keeps its actual colours and
+// silhouette, but a stack of identical cubes becomes one solid column.
+function distantMoon(w,m,ringed) {
+  const low=w.model(), step=1/9
+  for(let i=-4;i<=4;i++) for(let k=-4;k<=4;k++) {
+    const q=16-i*i-k*k
+    if(q<0)continue
+    const h=Math.floor(Math.sqrt(q)), x=i*step, z=k*step
+    let best=Infinity, color
+    for(const p of m.parts) {
+      const dist=(x-p.x)**2+(h*step-p.y)**2+(z-p.z)**2
+      if(dist<best){ best=dist; color=p.color }
+    }
+    low.box(x,0,z,step,(2*h+1)*step,step,color)
+  }
+  if(ringed)for(let i=0;i<20;i++) {
+    const a=i*TAU/20, x=Math.cos(a)*.689,z=Math.sin(a)*.689
+    low.box(x,.35*x+.39*z,z,.164,.079,.164,0xbca698)
+  }
+  return low
+}
+
+function outerModels(w) {
+  // A separate generator leaves the authored bodies and response waves
+  // unchanged. All cells share these immutable voxel models.
+  const art={model:()=>w.model(),random:randomFrom(82168)}
+  const rocks=[
+    [0x625c67,0x75626a,0x977f7a,0xb59073],
+    [0x565568,0x746f80,0x958e99,0xada9ab],
+    [0x576372,0x7a8d9e,0x96a5ad,0xb4c7c9],
+    [0x755f57,0x947165,0xad8b75,0x665954],
+  ].flatMap(p=>[fragment(art,p),fragment(art,p)])
+  for(const [index,m] of rocks.entries()) {
+    m.farAt=(8150+index*490)*km
+    const c=m.parts[0].color
+    m.far=w.model().box(0,0,0,.68,.49,.63,c)
+      .box(.027,0,0,.44,.71,.47,m.parts[12].color)
+      .box(0,-.02,0,.42,.39,.81,m.parts[23].color)
+      .box(-.29,-.06,.07,.33,.36,.39,m.parts[7].color)
+      .box(.29,.053,0,.26,.34,.37,m.parts[35].color)
+  }
+  const ringed=moon(art,8,[0x766375,0x99808b,0xbb9e91,0xd2b6a1],true)
+  const u=1/17
+  for(let i=-14;i<=14;i++) for(let j=-14;j<=14;j++) {
+    const r=Math.hypot(i,j)
+    if(r<10.4||r>14.2||(r>12&&r<13)||art.random()<.14)continue
+    ringed.box(i*u,Math.round(.35*i+.39*j)*u,j*u,u,u,u,r<12?0xbda598:0x877886)
+  }
+  const models={
+    rocks, comets:[iceTail(art,false),iceTail(art,true)],
+    worlds:[
+      ['Ringed World',ringed],
+      ['Frost Moon',moon(art,7,[0x5d788d,0x8aa2b3,0xaec5ca,0xcddee1])],
+      ['Basalt Moon',moon(art,7,[0x504956,0x695961,0x928387,0xa59794])],
+      ['Cloud Planet',moon(art,8,[0x456475,0x608689,0x91a9a4,0xb7c7b2],true)],
+      ['Ochre Moon',moon(art,7,[0x814f43,0xa66a51,0xc58e67,0xd6ae83])],
+    ]
+  }
+  for(const [,m] of models.worlds) m.far=distantMoon(w,m,m===ringed)
+  for(const m of models.comets) {
+    m.farAt=17100*km
+    m.far=w.model()
+    for(const p of m.parts.slice(0,12)) m.far.box(p.x,p.y,p.z,p.a,p.b,p.c,p.color)
+  }
+  return models
+}
+
+function drift(e,t) {
+  const a=e.angle+t*e.speed
+  e.x=e.cx+Math.cos(a)*e.orbit
+  e.z=e.cz+Math.sin(a)*e.orbit
+  e.y=e.size*(.13+.074*Math.sin(a+t*.27))
+  e.ry=e.comet?-a-Math.PI/2:e.angle+t*e.spin
+}
+
+function populate(w,models,i,j,eaten) {
+  const seed=Math.imul(i,0x7feb352d)^Math.imul(j,0x846ca68b)^0x1404b4f1
+  const random=randomFrom(seed^seed>>>16), members=[]
+  const pick=items=>items[Math.floor(random()*items.length)]
+  let slot=0
+  function body(x,z,size,m,name,travel,gain,comet=false) {
+    const bit=1<<slot++
+    const angle=random()*TAU,speed=(comet?.19:.031)*(.73+random()*.59)
+    const spin=(random()-.5)*(size>4200?.23:.84)
+    // Always draw from the generator before skipping a previously eaten
+    // slot, otherwise the rest of the belt would change on return.
+    if((eaten&bit)||Math.hypot(x,z)<33200+travel+.46*size)return
+    // Planetary shells share the same vertices at different scales.
+    if(m.far && m.farAt===Infinity)m={...m,farAt:2.28*size*km}
+    const e=w.add(m,{name,size:size*km,scale:size*km,gain,radius:.23*size*km,
+      cx:x*km,cz:z*km,orbit:travel*km,angle,speed,spin,bit,comet,update:drift})
+    drift(e,w.t)
+    members.push(e)
+  }
+  const cx=(i+.5)*cell/km, cz=(j+.5)*cell/km
+  const a=random()*TAU, ca=Math.cos(a), sa=Math.sin(a)
+  const x=cx+4200*(random()-.5), z=cz+4200*(random()-.5)
+  if(random()<.76) {
+    const [name,m]=pick(models.worlds)
+    body(x,z,3700+random()*5170,m,name,385,.86)
+  } else {
+    body(x,z,4780+random()*2940,pick(models.comets),'Great Comet',2420,.72,true)
+  }
+  // Inclined, broken belts and a few outliers leave different routes
+  // through each system. The small rocks are edible even at orbit entry.
+  const count=5+Math.floor(random()*4)
+  for(let n=0;n<count;n++) {
+    const f=a+n*(2.74+random()*1.34)/(count-1)
+    const r=7070+random()*3400, d=850+random()*(n%3===0?2400:1080)
+    body(cx+Math.cos(f)*r,cz+Math.sin(f)*r,d,pick(models.rocks),'Meteorite',320+random()*530,.64)
+  }
+  const r=8650+random()*1330
+  body(cx+sa*r,cz-ca*r,2250+random()*2830,pick(models.comets),'Ice Comet',1740,.77,true)
+  const [name,m]=pick(models.worlds.slice(1))
+  body(cx+sa*5010+ca*7680,cz-ca*5010+sa*7680,2160+random()*1890,m,name,518,.81)
+  body(cx+sa*5750-ca*7750,cz-ca*5750-sa*7750,1260+random()*750,pick(models.rocks),'Iron Asteroid',680,.69)
+  return {i,j,members}
+}
+
+class OuterSpace {
+  cells=new Map()
+  eaten=new Map()
+  pull=0
+  constructor(w) { this.models=outerModels(w) }
+
+  step(w,dt) {
+    const p=w.player, earth=w.goal
+    if(p.d>=earth.size && !earth.dead) {
+      const dx=p.x-earth.x,dz=p.z-earth.z,r=Math.hypot(dx,dz)
+      if(this.pull || r>4*p.d || Math.abs(dz)>3*p.d) {
+        // A distant Earth accelerates into view, matching outward motion
+        // as it catches up. Leave the last approach entirely to the player.
+        this.pull=Math.min(1,this.pull+dt*.79)
+        if(r>1.5*p.d) {
+          const excess=r-1.5*p.d
+          const outward=Math.max(0,(p.vx*dx+p.vz*dz)/r)*p.d
+          const amount=Math.min(excess,dt*this.pull*(outward+1.36*excess))/r
+          earth.x+=dx*amount
+          earth.z+=dz*amount
+        }
+      }
+    }
+    const i=Math.floor(p.x/cell),j=Math.floor(p.z/cell)
+    const rx=Math.min(7,Math.ceil((p.d*9+5e6)/cell))
+    const rz=Math.min(5,Math.ceil((p.d*5+5e6)/cell))
+    if(i===this.i && j===this.j && rx===this.rx && rz===this.rz)return
+    this.i=i; this.j=j; this.rx=rx; this.rz=rz
+    const expired=new Set()
+    for(const [key,region] of this.cells) {
+      if(Math.abs(i-region.i)<=rx && Math.abs(j-region.j)<=rz)continue
+      let mask=this.eaten.get(key)||0
+      for(const e of region.members) {
+        if(e.dead) mask|=e.bit
+        expired.add(e)
+      }
+      if(mask)this.eaten.set(key,mask)
+      this.cells.delete(key)
+    }
+    w.retire(expired)
+    for(let x=i-rx;x<=i+rx;x++) for(let z=j-rz;z<=j+rz;z++) {
+      const key=x+','+z
+      if(!this.cells.has(key))
+        this.cells.set(key,populate(w,this.models,x,z,this.eaten.get(key)||0))
+    }
   }
 }

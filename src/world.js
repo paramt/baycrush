@@ -76,6 +76,16 @@ export class World {
     if (e.goal) this.goal = e
     return e
   }
+  // Drop streamed objects as a batch. Keep the lists themselves stable
+  // and preserve the collision order of all surviving entities.
+  retire(expired) {
+    if (!expired.size) return
+    for (const list of [this.entities,this.food,this.movers]) {
+      let n=0
+      for (const e of list) if (!expired.has(e)) list[n++]=e
+      list.length=n
+    }
+  }
   step(dx,dz,dt) {
     if (this.finished) return
     const p = this.player
@@ -86,13 +96,12 @@ export class World {
     const speed = this.pace(d) / Math.max(1, Math.hypot(dx,dz))
     p.vx += (dx*speed-p.vx)*accel
     p.vz += (dz*speed-p.vz)*accel
-    const [xmin,zmin,xmax,zmax] = this.bounds
     const fromX = p.x, fromZ = p.z
-    p.x = clamp(p.x+p.vx*d*dt,xmin,xmax)
-    p.z = clamp(p.z+p.vz*d*dt,zmin,zmax)
-    if (this.constrain) [p.x,p.z] = this.constrain(p.x,p.z,d)
+    p.x += p.vx*d*dt
+    p.z += p.vz*d*dt
     for (const e of this.movers) if (!e.dead) e.update(e,this.t,dt,d)
     if (this.terrain) this.terrain.step(this, Math.hypot(p.x-fromX,p.z-fromZ))
+    this.explore?.step(this,dt)
     this.response?.step(this,dt)
     for (const e of this.food) {
       if (e.dead || e.hidden || d < e.min || e.size > d) continue

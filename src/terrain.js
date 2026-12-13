@@ -1,10 +1,13 @@
+import { circumference, nearest, globeKey } from './globe.js'
+
 // Solid terrain in metres. Each column is a run of material voxels, ending at
 // a free surface. Only exposed faces need drawing. Excavations live outside
 // the chunk cache, including after an entire district has left the screen.
 const { floor, round, ceil, min, max, abs, cos, sin } = Math
 const N = 32
 const ROW = 16777216
-const key = (i,j) => i+j*ROW
+// Keep a numeric fast path close to home and avoid aliasing far-away tiles.
+const key = (i,j) => abs(i)<ROW/2 && abs(j)<2**28 ? i+j*ROW : i+','+j
 function hash(x,z) {
   let n = Math.imul(x, 0x58f38ded) ^ Math.imul(z, 0x7e8576b1)
   n = Math.imul(n ^ n>>>15, 0x2c1b3c6d)
@@ -56,12 +59,12 @@ function strata(kind,k,noise) {
 // Only terrain tiles are rasterized. Moving and freestanding objects have
 // their own, much finer, local lattices. Use world space for roads and paths
 // so adjacent patches always share a voxel edge, even at arbitrary rotations.
-function paint(chunk,e,m,pitch) {
+function paint(chunk,e,m,pitch,px=e.x,pz=e.z,flip=1) {
   const {i,j,height,colors,kinds} = chunk
   const c = cos(e.ry), s = sin(e.ry)
-  const scale = e.scale/pitch, x = e.x/pitch-i-.5, z = e.z/pitch-j-.5
+  const scale = e.scale/pitch, x = px/pitch-i-.5, z = pz/pitch-j-.5
   for (const part of m.parts) {
-    const cx = x+(c*part.x+s*part.z)*scale, cz = z+(c*part.z-s*part.x)*scale
+    const cx = x+(c*part.x+s*part.z)*scale, cz = z+flip*(c*part.z-s*part.x)*scale
     const u = c*part.cs-s*part.sn, v = s*part.cs+c*part.sn
     let a = part.a*.5*scale, b = part.c*.5*scale
     // Preserve threads, lane dividers and street markings as one-voxel inlays.
@@ -91,6 +94,7 @@ export class Terrain {
   dug = 0
   constructor(w) {
     this.sources = w.entities.filter(e=>e.terrain)
+    this.globe = !!w.globe
     this.sea = w.groundY ?? 0
     this.background = hex(w.ground)
     this.base = w.groundY===undefined ? 'grass':'water'
@@ -104,9 +108,10 @@ export class Terrain {
     const ratio = pitch/this.pitch
     if (ratio===1) return
     const old = this.cuts
+    this.cellKey = this.globe ? (i,j)=>globeKey(i,j,round(circumference/pitch)) : key
     this.cuts = new Map()
     for (const cut of old.values()) {
-      const i=floor(cut.i/ratio), j=floor(cut.j/ratio), k=key(i,j)
+      const i=floor(cut.i/ratio), j=floor(cut.j/ratio), k=this.cellKey(i,j)
       const depth=floor(cut.depth/ratio)
       if (depth && (this.cuts.get(k)?.depth ?? 0)<depth) this.cuts.set(k,{i,j,depth})
     }
@@ -116,10 +121,25 @@ export class Terrain {
   }
 
   invalidate(e) {
+    // A large region can intersect more than one visible meridian.
+    if (this.globe) { this.chunks.clear(); return }
     const r=e.m.extent*e.scale, side=this.pitch*N
     for (const [k,chunk] of this.chunks) {
       const dx=chunk.i*this.pitch-e.x,dz=chunk.j*this.pitch-e.z
       if (dx<=r && dz<=r && dx+side>=-r && dz+side>=-r) this.chunks.delete(k)
+    }
+  }
+
+  addSource(e) {
+    this.sources.push(e)
+    this.invalidate(e)
+  }
+  removeSource(e) {
+    const i=this.sources.indexOf(e)
+    if (i>=0) {
+      this.sources[i]=this.sources[this.sources.length-1]
+      this.sources.pop()
+      this.invalidate(e)
     }
   }
 
@@ -137,6 +157,16 @@ export class Terrain {
     for (const e of this.sources) {
       if (e.dead || d>e.max) continue
       const r=e.m.extent*e.scale+side*.5
+      if (this.globe) {
+        // Paint both orientations around a pole. Each continental patch
+        // is an axis-aligned voxel model, always using its original origin.
+        const half=circumference*.5
+        let u=nearest(e.geo.x,x), v=nearest(e.geo.z,z)
+        if (abs(u-x)<=r && abs(v-z)<=r) paint(tile,e,e.m,pitch,u,v)
+        u=nearest(e.geo.x+half,x); v=nearest(half-e.geo.z,z)
+        if (abs(u-x)<=r && abs(v-z)<=r) paint(tile,e,e.m,pitch,u,v,-1)
+        continue
+      }
       if (abs(e.x-x)>r || abs(e.z-z)>r) continue
       if (d<e.min) { tile.until=min(tile.until,e.min); continue }
       let m=e.m
@@ -149,14 +179,24 @@ export class Terrain {
   }
 
   depth(x,z) {
-    const k=key(floor(x/this.pitch),floor(z/this.pitch))
+    const k=this.cellKey(floor(x/this.pitch),floor(z/this.pitch))
     return ((this.cuts.get(k) || this.waves.get(k))?.depth ?? 0)*this.pitch
   }
 
-  waterAt(x,z,d) {
+  kindAt(x,z,d) {
     const i=floor(x/this.pitch), j=floor(z/this.pitch)
     const tile=this.chunk(floor(i/N),floor(j/N),d)
-    return tile.kinds[(j-tile.j)*N+i-tile.i]==='water'
+    return tile.kinds[(j-tile.j)*N+i-tile.i]
+  }
+
+  waterAt(x,z,d) {
+    return this.kindAt(x,z,d)==='water'
+  }
+
+  surfaceAt(x,z,d) {
+    const i=floor(x/this.pitch), j=floor(z/this.pitch)
+    const tile=this.chunk(floor(i/N),floor(j/N),d)
+    return tile.height[(j-tile.j)*N+i-tile.i]
   }
 
   // The simulator and the renderer share tile ownership. Chips that leave a
@@ -166,7 +206,7 @@ export class Terrain {
     const tile=this.chunk(floor(i/N),floor(j/N),d)
     const slot=(j-tile.j)*N+i-tile.i
     const store=tile.kinds[slot]==='water' ? this.waves:this.cuts
-    return tile.height[slot]-(store.get(key(i,j))?.depth || 0)*this.pitch
+    return tile.height[slot]-(store.get(this.cellKey(i,j))?.depth || 0)*this.pitch
   }
 
   step(w,distance) {
@@ -191,7 +231,7 @@ export class Terrain {
         tile=this.chunk(floor(i/N),floor(j/N),d)
       }
       const slot=(j-tile.j)*N+(i-tile.i)
-      const kind=tile.kinds[slot], k=key(i,j), liquid=kind==='water'
+      const kind=tile.kinds[slot], k=this.cellKey(i,j), liquid=kind==='water'
       const store=liquid ? this.waves:this.cuts
       const cell=store.get(k)
       if (liquid && cell) cell.time=w.t+.42
@@ -234,7 +274,7 @@ export class Terrain {
           const height=(tile.height[n]-ground)/d
           const proj=half-((height-.32)*sa+rz*ca)*f
           if (abs(rx)>proj*aspect+margin || abs((height-.32)*ca-rz*sa)>proj+margin+.56) continue
-          const kind=tile.kinds[n], water=kind==='water', k=key(i,j)
+          const kind=tile.kinds[n], water=kind==='water', k=this.cellKey(i,j)
           const depth=(water ? this.waves:this.cuts).get(k)?.depth || 0
           const bits=hash(i,j), noise=(bits&255)/255-.5
           let top=height-s*depth, rgb=tile.colors[n], shade=1
@@ -266,8 +306,8 @@ export class Terrain {
           // Skip buried faces. Keep full walls at chunk boundaries so a
           // neighbouring tile can be evicted without leaving a visible seam.
           const cuts=water ? this.waves:this.cuts
-          const exposed=cuts.size ? max(cuts.get(k+1)?.depth||0,cuts.get(k-1)?.depth||0,
-            cuts.get(k+ROW)?.depth||0,cuts.get(k-ROW)?.depth||0)-depth:0
+          const exposed=cuts.size ? max(cuts.get(this.cellKey(i+1,j))?.depth||0,cuts.get(this.cellKey(i-1,j))?.depth||0,
+            cuts.get(this.cellKey(i,j+1))?.depth||0,cuts.get(this.cellKey(i,j-1))?.depth||0)-depth:0
           let drop
           if (col===0 || row===0 || col===N-1 || row===N-1) drop=max(.55,top+1)
           else {

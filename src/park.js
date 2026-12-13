@@ -53,15 +53,8 @@ export function park(w) {
   const between = (min, max) => min + r() * (max - min)
   const recipes = { ...picnicFood(w), ...parkProps(w) }
   w.setup({
-    start: [0, startZ], bounds: [-36.5, -27.5, 36.5, 27.5], ground: grass,
+    start: [0, startZ], ground: grass,
     height: () => .0012,
-    // Keep very small players close to the picnic, expanding the playable
-    // radius with them so a stray input can't strand them on empty lawn.
-    constrain(x, z, d) {
-      const dist = Math.hypot(x, z - startZ)
-      const scale = Math.min(1, (.54 + d * 7.6 + 32 * d ** 4) / (dist || 1))
-      return [x * scale, startZ + (z - startZ) * scale]
-    },
   })
 
   function add(key, x, z, ry = angle(), scale = 1, opts = {}) {

@@ -1,5 +1,7 @@
 import { models, landmarks } from './planet-models.js'
 import { climate, land } from './planet-map.js'
+import { suspension } from './city-landmarks.js'
+import { Globe, degree } from './globe.js'
 export { orbit } from './planet-orbit.js'
 
 const km=1000, TAU=Math.PI*2
@@ -120,28 +122,11 @@ function peninsula(w) {
   return {
     parent(e,x,z) {tile(x,z).children.push(e)},
     finish() {
-      const edge=[],inside=[]
-      const [west,north,east,south]=w.bounds
-      for(const t of cells.values()){
-        if(!t.m.parts.length) continue
-        if(t.x*km<west||t.x*km>east||t.z*km<north||t.z*km>south) {
-          edge.push(t)
-          continue
-        }
+      for (const t of cells.values()) {
+        if (!t.m.parts.length) continue
         const d=Math.max(t.size*1.24*km,...t.children.map(c=>c.size))
         const name=t.x>310+t.z*.46?'Desert':t.x<56?'Coastline':'Countryside'
         w.add(t.m,{terrain:'land',x:t.x*km,z:t.z*km,size:d,gain:.13,name,radius:.2*d,children:t.children})
-        inside.push(t)
-      }
-      // Backdrop past the traversable coast goes with the nearest edge
-      // parcel. No separate pickups are stranded beyond the world bounds.
-      for(const t of edge) {
-        let closest, dist=Infinity
-        for(const area of inside) {
-          const d=(t.x-area.x)**2+(t.z-area.z)**2
-          if(d<dist){ closest=area;dist=d }
-        }
-        closest.children.push(w.add(t.m,{terrain:'land',x:t.x*km,z:t.z*km}))
       }
     }
   }
@@ -177,11 +162,11 @@ function ripple(w,x,z,d) {
 
 // A few through-routes on the otherwise very long ocean crossings. New
 // traffic enters from beyond the camera only in sparsely populated areas.
-function traffic(w,models,water) {
+export function passingTraffic(w,craft=models(w),minimum=0) {
   const pool=[]
   let next=1.2
   w.add(w.model(),{update(_,t,dt,d) {
-    if(t<next||!w.started) return
+    if(d<minimum||t<next||!w.started) return
     next=t+.32
     const {x,z,vx,vz}=w.player
     let nearby=0
@@ -195,11 +180,11 @@ function traffic(w,models,water) {
     const u=Math.cos(a), v=Math.sin(a), r=6.6+1.5*Math.abs(u)
     const offset=1.15*(w.random()-.5)*2
     const startX=x+(r*u-offset*v)*d, startZ=z+(r*v+offset*u)*d
-    const ship=water(startX/km,startZ/km)&&water(x/km,z/km)&&w.random()<.51
+    const ship=w.random()<.51 && w.terrain.waterAt(x,z,d) && w.terrain.waterAt(startX,startZ,d)
     const size=d*(.57+w.random()*.33), speed=d*(ship?.41:1.57)
     if(!e){
-      e=w.add(models.air,{size,gain:.52,update(o,t,dt){
-        if(o.m===models.boat&&!water((o.x+o.vx*1.4)/km,(o.z+o.vz*1.4)/km)){
+      e=w.add(craft.air,{size,gain:.52,update(o,t,dt,d){
+        if (o.m===craft.boat && !w.terrain.waterAt(o.x+o.vx*1.4,o.z+o.vz*1.4,d)) {
           o.vx*=-1;o.vz*=-1;o.ry+=Math.PI
         }
         o.x+=o.vx*dt;o.z+=o.vz*dt
@@ -207,15 +192,14 @@ function traffic(w,models,water) {
       pool.push(e)
     }
     Object.assign(e,{dead:false,name:ship?'Cargo Ship':'Jetliner',x:startX,z:startZ,
-      y:ship?0:size*.61,scale:size,size,radius:.24*size,ry:Math.PI-a,vx:-u*speed,vz:-v*speed,
-      m:ship?models.boat:w.random()<.5?models.air:models.jet})
+      y:ship?w.groundY:size*.61,scale:size,size,radius:.24*size,ry:Math.PI-a,vx:-u*speed,vz:-v*speed,
+      m:ship?craft.boat:w.random()<.5?craft.air:craft.jet})
   }})
 }
 
 export function coast(w) {
   const p=models(w), random=w.random
-  w.setup({start:[5140,-230],ground:0x357fa5,groundY:-.096*km,
-    bounds:[-940*km,-1090*km,1100*km,1090*km]})
+  w.setup({start:[5140,-230],ground:0x357fa5,groundY:-.096*km})
   const regions=peninsula(w)
   const used=[]
   function put(name,kind,x,z,d,a=0,gain=1,update) {
@@ -225,7 +209,9 @@ export function coast(w) {
     if(!update&&!sea(x,z)) regions.parent(e,x,z)
     return e
   }
-  // The missing Golden Gate span was taken in the previous scene.
+  // Players who explored elsewhere can still return to the span.
+  w.add(suspension(w,true),{name:'Golden Gate Bridge',x:-6038,z:-5188,
+    size:1210,scale:3.1,ry:.43,radius:730,signature:true})
   put('San Francisco','sf',-2.62,.22,9.3,0,1.6)
   put('Bay Bridge','bridge',5.37,-2.18,5.85,.12,1.25)
   put('Alcatraz','caisson',-.26,-6.14,1.48,.31)
@@ -279,7 +265,6 @@ export function coast(w) {
     const r=6.7*Math.pow(152,random()), a=random()*TAU
     const x=4.4+r*Math.cos(a),z=-2.41+r*Math.sin(a)
     const d=Math.min(169,Math.max(1.3,r*(.085+.206*random())))
-    if(x<-940) continue
     if(sea(x,z)&&i%3===0) ripple(w,x,z,d*.57)
     if(used.some(([u,v,s])=>(x-u)**2+(z-v)**2<((s+d)*.575)**2)) continue
     const f=random()
@@ -302,7 +287,7 @@ export function coast(w) {
     fly(w,i%2?p.jet:p.air,Math.cos(a)*r,Math.sin(a)*r,r*.107,a+Math.PI*.45,r*.58)
   }
   regions.finish()
-  traffic(w,p,sea)
+  passingTraffic(w,p)
 }
 
 // Geographic seed points partition the land into individually removable
@@ -354,8 +339,8 @@ const atlasSites=[
 ]
 export function atlas(w) {
   const p={...models(w),...landmarks(w)},random=w.random
-  const step=1.5, unit=78, per=unit*km
-  w.setup({start:[-123.2*per,-37.6*per],bounds:[-176*per,-78*per,176*per,76*per],
+  const step=1.5, unit=degree/km, per=degree
+  w.setup({start:[-123.2*per,-37.6*per],
     ground:0x34799b,groundY:-8*km})
   const zones=regions.map(([name,x,y])=>({name,x,y,children:[],cells:[]}))
   function nearest(x,y) {
@@ -369,7 +354,7 @@ export function atlas(w) {
   const dry=[], towns=[]
   // Rasterisation as columns instead of a flat texture keeps the contours
   // intact when the world is disassembled, and creates a stepped reef.
-  for(let y=-86.25;y<=86;y+=step) for(let x=-179.25;x<180;x+=step) {
+  for(let y=-89.25;y<90;y+=step) for(let x=-179.25;x<180;x+=step) {
     if(land(x,y)) {
       const c=climate(x,y,Math.sin(y*.77+x*.33)+random()*1.6>.72)
       nearest(x,y).cells.push([x,y,c,0])
@@ -432,5 +417,6 @@ export function atlas(w) {
     fly(w,i%2?p.jet:p.air,-122*unit+random()*1740-870,-37*unit+random()*1060-530,
       116+random()*107,random()*TAU,584+random()*620)
   }
-  traffic(w,p,(x,z)=>!land(x/unit,-z/unit))
+  w.explore=w.globe=new Globe(w)
+  passingTraffic(w,p)
 }

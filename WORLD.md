@@ -6,7 +6,14 @@ Baycrush uses metres for game physics. Positive X is east, negative Z is north a
 
 The picnic and the city share a coordinate system. The park is centred on Alamo Square and the Painted Ladies face west across Steiner Street. The camera turns as the park comes into view. The city uses a hand-plotted peninsula, stepped hill elevations, diagonal Market Street and a rotated SoMa street pattern. Neighborhoods, buildings and traffic are stylized. The geography is compressed and the landmarks deliberately exaggerated so that they read as voxels.
 
-After the Golden Gate Bridge, the game switches to a regional model, a world map and finally a compact orbital neighborhood. Coastlines on the world map and Earth use the same hand-drawn mask. These are different scales of representation. Details such as every missing house are not preserved across the switches. Planets, satellites and comets are much closer together than in real space.
+Growth brings the Pacific Coast into view at 2.5 km, the world map at 175 km and space at 2,200 km. Steering continues through a brief visual dissolve. The first two changes map your position into the larger geography. The last lifts you into orbit on the corresponding side of Earth. Accumulated mass and velocity carry through. Each survey uses its own resolution. Shared landmarks such as the Golden Gate Bridge retain their eaten state, while individual house and street cuts disappear as the larger survey takes over.
+
+## Exploration
+
+- Movement has no invisible fences. The player can leave the picnic, take any route through the Bay Area or keep going beyond the original orbital neighborhood.
+- src/forage.js scatters small edible objects by surface type. src/hinterland.js extends the authored bay and coast with procedurally generated land, settlements and open-water scenery. Both keep only nearby geometry active and track which objects were eaten. The outlying terrain is an approximation.
+- src/globe.js projects a single set of landmarks and voxel regions around a continuous path. Longitude wraps at the date line. Crossing a pole reflects latitude and shifts the longitude by 180 degrees. Terrain cuts use the same projection, so a second lap reveals the earlier damage.
+- src/planet-orbit.js streams ice comets, moons, planets and asteroid belts beyond the inner orbits. Planets are much closer together than in real space. If Earth is far away when it becomes edible, it drifts into view. The player controls the final approach.
 
 ## Simulation
 
@@ -33,7 +40,7 @@ Nearby park visitors and pedestrians break into a run at a diameter of 58 cm. Mo
 
 Each unit occupies an ordinary food slot in the simulation. Some vehicles are exaggerated at map scale to keep them visible. Units far outside the camera can be recalled and their slots reused, with at most 42 in play. Shots, sparks, contrails and smoke have short, independent lifetimes. Hits only produce light and sound. No response state changes the player's velocity or subtracts mass.
 
-The Web Audio score in src/sound.js follows diameter on a logarithmic scale. The picnic melody shifts to minor and gives way to an uneven pulse, strings, brass and detuned bells. Foghorns drift apart over the bay. The rhythm slows in space, leaving sustained dissonant voices until the win. Sirens, rotors and engines respond to the distance of nearby units. They share the effects slider with terrain and pickup sounds.
+The Web Audio score in src/sound.js follows diameter on a logarithmic scale. The picnic melody shifts to minor and gives way to an uneven pulse, strings, brass and detuned bells. Foghorns drift apart over the bay. The rhythm slows in space, leaving sustained dissonant voices until the win. Sirens, rotors and engines respond to the distance of nearby units. They share the effects slider with terrain and pickup sounds. Ground erosion uses a separate 0.28 gain multiplier, reducing digging, chips and splashes by about 11 dB.
 
 ## Rendering
 

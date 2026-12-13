@@ -24,9 +24,8 @@ function road(x,z,margin) {
   return (abs(x)<46 && abs(z)<37) ||
     abs(x-round(x/92)*92)>35+margin || abs(z-round(z/74)*74)>26+margin
 }
-function inside(w,x,z) {
-  const [l,t,r,b]=w.bounds
-  return x>=l && z>=t && x<=r && z<=b
+function offshore(w,x,z,height=w.height(x,z)) {
+  return height===w.groundY || w.terrain?.kindAt?.(x,z,w.player.d)==='water'
 }
 function angleDiff(a,b) { return atan2(sin(a-b),cos(a-b)) }
 const turns=[0,.35,-.35,.78,-.78,1.3,-1.3,1.72,-1.72,2.32,-2.32,PI]
@@ -57,13 +56,14 @@ export class Response {
 
   escalate(w) {
     const d=w.player.d, previous=this.level
-    // Scales are continuous even though the map changes at the bridge.
+    // Dispatch follows diameter independently of the path taken.
     const level=d>=2200000 ? 9 : d>=175000 ? 8 : d>=2500 ? 7 : d>=180 ? 6 :
       d>=52 ? 5 : d>=13 ? 4 : d>=7 ? 3 : d>=3.6 ? 2 : d>=.58 ? 1 : 0
     if (level===previous) return
     this.level=level
     if (level===2) {
-      this.radio(w,'SFPD','All units, we have a situation at Alamo Square.')
+      this.radio(w,'SFPD',hypot(w.player.x,w.player.z)<55 ?
+        'All units, we have a situation at Alamo Square.' : 'All units, we have a situation.')
       w.onEvent?.('dispatch')
     } else if (level===3) {
       this.radio(w,'Air unit','We have eyes on it. It’s still growing.')
@@ -77,7 +77,8 @@ export class Response {
     } else if (level===6) {
       this.radio(w,'Dispatch','We’ve lost contact with half the city.')
     } else if (level===7) {
-      this.radio(w,'Coast Guard','The Golden Gate is gone. Repeat, gone.')
+      this.radio(w,'Coast Guard',w.bridgeGone ? 'The Golden Gate is gone. Repeat, gone.' :
+        'All stations, evacuate the coast.')
       w.onEvent?.('guard')
     } else if (level===8) {
       this.radio(w,'Emergency broadcast','We can see it from orbit.')
@@ -141,7 +142,7 @@ export class Response {
         if (abs(sx-x)<abs(sz-z)) x=sx+2*Math.sign(sx-x)
         else z=sz+2*Math.sign(sz-z)
       }
-      if (!inside(w,x,z) || w.height(x,z)===w.groundY || hypot(x-p.x,z-p.z)<2*d) continue
+      if (offshore(w,x,z) || hypot(x-p.x,z-p.z)<2*d) continue
       a=atan2(p.x-x,p.z-z)
       return this.deploy(w,kind,x,z,a,scale)
     }
@@ -153,7 +154,7 @@ export class Response {
     const c=cos(e.ry),s=sin(e.ry)
     for (const sign of [-1,1]) {
       const x=e.x+c*sign*2*e.scale,z=e.z-s*sign*2*e.scale
-      if (!road(x,z,0) || w.height(x,z)===w.groundY) continue
+      if (!road(x,z,0) || offshore(w,x,z)) continue
       this.deploy(w,kind,x,z,e.ry,scale)
     }
   }
@@ -180,7 +181,7 @@ export class Response {
       for (const turn of turns) {
         const a=heading+turn
         const x=e.x+sin(a)*stride,z=e.z+cos(a)*stride
-        if (!road(x,z,margin) || !inside(w,x,z) || w.height(x,z)===w.groundY) continue
+        if (!road(x,z,margin) || offshore(w,x,z)) continue
         const score=cos(turn)+.26*cos(a-e.ry)+.16*e.spin*sin(turn)
         if (score>best) { best=score;chosen=a }
         if (score>1.16) break
@@ -202,12 +203,12 @@ export class Response {
       if (length>=gap || length===0 || hypot(e.x-p.x,e.z-p.z)<=d*.5+e.radius) continue
       const push=(gap-length)*min(.5,dt*7)/length
       const x=e.x+dx*push,z=e.z+dz*push
-      if (road(x,z,margin) && inside(w,x,z) && w.height(x,z)!==w.groundY) {
+      if (road(x,z,margin) && !offshore(w,x,z)) {
         e.x=x; e.z=z
       }
     }
     const ground=w.height(e.x,e.z)
-    if (ground===w.groundY) {
+    if (offshore(w,e.x,e.z,ground)) {
       // A street can disappear under a convoy. An exposed unit still in
       // reach gets picked up on this step, just like the rest of the block.
       if (range>d*.5+e.radius) e.hidden=true
@@ -264,7 +265,7 @@ export class Response {
     const p=w.player,d=p.d
     for (let i=0;i<12;i++) {
       const [x,z]=this.entry(w,(this.random()-.5)*TAU,3.15+this.random()*2.3)
-      if (!inside(w,x,z) || !w.terrain.waterAt(x,z,d)) continue
+      if (!w.terrain.waterAt(x,z,d)) continue
       const a=atan2(p.x-x,p.z-z)
       return this.deploy(w,'ship',x,z,a,max(1,d*.011))
     }
@@ -277,7 +278,7 @@ export class Response {
     const move=e.scale*113*dt
     for (const turn of [0,.45,-.45,1,-1,1.7,-1.7,PI]) {
       const a=angle+turn,x=e.x+move*sin(a),z=e.z+move*cos(a)
-      if (!inside(w,x,z) || !w.terrain.waterAt(x,z,p.d)) continue
+      if (!w.terrain.waterAt(x,z,p.d)) continue
       e.x=x;e.z=z
       e.ry+=angleDiff(a,e.ry)*min(1,dt*3.4)
       break
