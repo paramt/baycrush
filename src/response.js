@@ -1,6 +1,7 @@
 import { clamp, randomFrom } from './world.js'
 import { responders } from './responders.js'
 import { Panic } from './panic.js'
+import { outsideStreetView } from './framing.js'
 
 const { min, max, abs, hypot, cos, sin, atan2, PI, round } = Math
 const TAU = 2*PI
@@ -30,6 +31,7 @@ function angleDiff(a,b) { return atan2(sin(a-b),cos(a-b)) }
 const turns=[0,.35,-.35,.78,-.78,1.3,-1.3,1.72,-1.72,2.32,-2.32,PI]
 
 export class Response {
+  aspect=16/9
   units=[]
   shots=[]
   sparks=[]
@@ -127,10 +129,40 @@ export class Response {
     const a=(hypot(p.vx,p.vz)>.45 ? atan2(p.vx,p.vz) : w.t*1.83)+offset
     return [p.x+sin(a)*range*p.d, p.z+cos(a)*range*p.d,a]
   }
+  patrol(w,scale) {
+    const p=w.player,d=p.d,body=this.models.patrol.body
+    const outside=outsideStreetView(w,this.aspect,scale*hypot(body.extent,body.top+.3))
+    // Trace each street back from the nearest lane to a dry entry point.
+    // An approach through the open square can also start on its lawn.
+    let best, cost=Infinity
+    const approaches=[[0,1],[0,-1],[1,0],[-1,0]]
+    if (abs(p.x)<36 && abs(p.z)<27) approaches.push(...approaches.map(([x,z])=>[x,z,true]))
+    for (const [dx,dz,park] of approaches) {
+      const u=dx || park ? p.x : round((p.x-46)/92)*92+46+dz*2
+      const v=dz || park ? p.z : round((p.z-37)/74)*74+37-dx*2
+      for (let r=.5;r<=12;r+=.25) {
+        const x=u+dx*r*d,z=v+dz*r*d,h=w.height(x,z)
+        if (!road(x,z,2) || offshore(w,x,z,h)) break
+        if (!outside(x,z,h)) continue
+        const range=hypot(x-p.x,z-p.z)/d
+        const score=range+this.random()*1.6-.9*(dx*p.vx+dz*p.vz)
+        if (score<cost) {
+          cost=score
+          best={x,z,heading:atan2(-dx,-dz)}
+        }
+        break
+      }
+    }
+    if (!best) return
+    const car=this.deploy(w,'patrol',best.x,best.z,best.heading,scale)
+    if (car) car.speed=min(4.8*d,car.spec.speed*scale+.52*d)
+    return car
+  }
   groundTeam(w,kind,side) {
     const p=w.player,d=p.d
     const foot=specs[kind].foot
     const scale=foot ? max(1,d*.08) : max(kind==='tank'?1.25:1,min(1.5,d*.056))
+    if (kind==='patrol') return this.patrol(w,scale)
     for (let k=0;k<10;k++) {
       let [x,z,a]=this.entry(w,side+(this.random()-.5)*(.78+k*.48),3.65+this.random()*1.18)
       if (!road(x,z,2)) {
@@ -160,12 +192,13 @@ export class Response {
     const margin=foot?.15:1.3*e.scale
     const standOff=foot ? 1.05 : e.kind==='tank' ? 1.55 : 1.9
     const distance=range/d
-    if (e.spec.unload && !e.unloaded && (distance<2.45 || age>1.55)) this.dismount(w,e)
+    const inbound=e.kind==='patrol' && distance>=2.45
+    if (e.spec.unload && !e.unloaded && !inbound && (distance<2.45 || age>1.55)) this.dismount(w,e)
     // Vehicles brake and pull across the road. Responders on foot spread
     // out after dismounting. They hold their ground if the player closes in.
     const side=sin(e.phase+age*.97)*min(1,distance*.32)
     const face=atan2(p.x-e.x,p.z-e.z)
-    const heading=face+side*.57
+    const heading=inbound && cos(face-e.ry)>.7 ? e.ry : face+side*.57
     const pace=min(foot?2.42:4.8,e.spec.speed*e.scale/d+(foot?.27:.52))*d
     const stop=distance<standOff || e.spec.unload && e.unloaded && age<2.1
     const target=stop?0:pace*clamp(distance-standOff+.25,.24,1)
@@ -284,7 +317,7 @@ export class Response {
     const counts={}
     // A distant, outgrown flight can still be eaten but shouldn't prevent
     // the next group from arriving at the new scale.
-    for (const e of this.units) if (!e.hidden && !e.dead && e.size>d*.07 && hypot(e.x-p.x,e.z-p.z)<6*d)
+    for (const e of this.units) if (!e.hidden && !e.dead && e.size>d*.07 && (e.kind==='patrol' || hypot(e.x-p.x,e.z-p.z)<6*d))
       counts[e.kind]=(counts[e.kind]||0)+1
     // Stagger arrivals after the radio call. Crossing a size threshold
     // opens a dispatch window rather than materializing an entire fleet.
@@ -366,7 +399,7 @@ export class Response {
     const p=w.player,d=p.d, mix=this.audio
     mix.sirens=mix.rotors=mix.engines=0
     for (const e of this.units) {
-      if (e.dead || hypot(e.x-p.x,e.z-p.z)>10*d) e.hidden=true
+      if (e.dead || hypot(e.x-p.x,e.z-p.z)>(e.kind==='patrol'?14:10)*d) e.hidden=true
     }
     if (!w.escape) this.dispatch(w)
     for (const e of this.units) {

@@ -8,6 +8,7 @@ import { voxelModel } from './voxel-model.js'
 import { Hero } from './hero.js'
 import { escapeDebris } from './escape-fx.js'
 import { randomFrom } from './world.js'
+import { fov, tilt, viewportScale, streetSpan, speedZoom } from './framing.js'
 
 const colors = new Map()
 function rgb(c) {
@@ -170,7 +171,7 @@ function cameraFloor(w) {
 export class View {
   scene = new T.Scene()
   foreground = new T.Scene()
-  camera = new T.PerspectiveCamera(33,1,.32,60)
+  camera = new T.PerspectiveCamera(fov,1,.32,60)
   swallow = []
   sparks = []
   hits = []
@@ -209,6 +210,7 @@ export class View {
   resize() {
     const aspect = innerWidth / innerHeight
     this.camera.aspect = aspect
+    if (this.response) this.response.aspect=aspect
     this.camera.updateProjectionMatrix()
     this.renderer.setPixelRatio(Math.min(2,devicePixelRatio,Math.sqrt(2800000/(innerWidth*innerHeight))))
     this.renderer.setSize(innerWidth,innerHeight,false)
@@ -218,6 +220,8 @@ export class View {
     this.sun.shadow.camera.updateProjectionMatrix()
   }
   enter(w,continuing=false) {
+    this.response=w.response
+    if (this.response) this.response.aspect=this.camera.aspect
     if (!continuing) {
       this.swallow.length=this.sparks.length=this.hits.length=0
       this.pop=this.speed=this.recoil=this.inhale=0
@@ -242,16 +246,16 @@ export class View {
     const bend=T.MathUtils.smoothstep(d,134000,590000)
     const flight=this.motion && w.escape
     const hold=flight?.hold || 0, wave=flight?.wave || 0
-    const angle=.955-.27*w.yaw-.385*bend+.52*lift-.235*hold+.078*wave
+    const angle=tilt(w.yaw)-.385*bend+.52*lift-.235*hold+.078*wave
     const camera=this.camera
-    let span=6.65-1.2*lift
+    let span=streetSpan-1.2*lift
     if(this.motion) {
       // Draw close as the beat stretches, then open out on the chord.
-      span*=(1+this.speed*.072)*(1-.237*hold+.42*wave)
+      span*=speedZoom(this.speed)*(1-.237*hold+.42*wave)
       const peak=this.swallow.find(f=>f.earth || f.sun)
       if(peak)span*=1-.255*Math.sin(Math.PI*Math.min(1,peak.age/peak.duration))**2
     }
-    span*=Math.max(1,.88/Math.pow(camera.aspect,.72))
+    span*=viewportScale(camera.aspect)
     if(win)span*=1-.18*win
     const dist=span/(2*Math.tan(camera.fov*Math.PI/360))
     camera.position.set(0,dist*Math.sin(angle)+.32,dist*Math.cos(angle))

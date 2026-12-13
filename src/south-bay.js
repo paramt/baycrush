@@ -240,7 +240,7 @@ const sites=[
   ['San Jose Mineta Airport','San Jose',44.3,45.1,4.3,-.52,runway],
 ]
 
-export function southBay(w,p,put,sea,used) {
+export function southBay(w,p,put,sea,used,parcel,footprint) {
   w.offices=[]
   for (const [name,locality,x,z,d,angle,shape] of sites) {
     const campus=lot(w,Math.round(x*1441))
@@ -255,7 +255,10 @@ export function southBay(w,p,put,sea,used) {
     ['Mountain View',30,43,2.9],['Sunnyvale',34,44,2.7],['Santa Clara',41,49,2.7],
     ['Cupertino',31,50,3],['Milpitas',45,38,4.5],['San Jose',51,50,6.2],
     ['Redwood City',16,32,5.8],['Campbell',41,54,3],['Los Gatos',39,61,3.2],
-  ]) put(name,'metro',x,z,d,.15,1.3)
+  ]) {
+    p[name]=downtown(w,round(x*923),name==='San Jose')
+    put(name,name,x,z,d,name==='San Jose'?.42:.08,1.3).breakable=true
+  }
 
   // The two low crossings south of the Bay Bridge sit on pilings. Keep
   // them separate from the salt ponds and adjacent towns on both shores.
@@ -270,51 +273,206 @@ export function southBay(w,p,put,sea,used) {
       gain:.75,radius:length*287,min:320,breakable:true})
     p[name]=e.m
   }
-  valley(w,p,put,sea,used)
+  valley(w,p,put,sea,used.map(footprint),parcel)
 }
 
-// Suburban blocks follow the narrow strip of land between the foothills
-// and the bay. The salt ponds break up the grid near the mouth of Alviso
-// Slough. Group a handful of roofs at a time to keep each block edible.
-function valley(w,p,put,sea,used) {
-  const rand=randomFrom(875662)
-  const tones=[0xb4aea3,0x9e8471,0xb99479,0xa19e94,0xaba598,0x906f5e]
-  const pool=[]
-  for(let i=0;i<12;i++){
-    const {m,box,tree}=lot(w,420+i)
-    const office=i<4
-    box(0,0,0,99,1,99,0x828775)
-    box(0,1,0,87,1,87,i%3===0?0x86966e:0x9a9d81)
-    box(-48,1,0,7,.5,99,slate)
-    box(0,1,-48,99,.5,7,slate)
-    const n=office?2:4
-    for(let j=0;j<n;j++)for(let k=0;k<n;k++) {
-      const x=((j+.5)/n-.5)*87,z=((k+.5)/n-.5)*87
-      if(rand()<.18){tree(x,z,2,14+rand()*12);continue}
-      const h=office?12+rand()*15:5+rand()*4
-      const width=office?34:14,depth=office?27:12
-      box(x,1,z,width,h,depth,office?0x737f81:concrete)
-      box(x,1+h,z,width+1,2,depth+2,office?0xc7c6be:tones[floor(rand()*tones.length)])
-      if(office)box(x+2,3+h,z,7,3,6,shade)
+// A tract follows a pair of residential streets. Share the same layout
+// across detail levels so the roofs stay put as the camera pulls back.
+const tiles=[0xb1795c,0x8d604b,0x967968,0xa2907b,0x75635b,0x887f74,0x696466,0xb6a18a]
+const paving=0x61696b
+function subdivision(w,seed,style) {
+  const {m,box,tree,rand,building}=lot(w,seed)
+  m.houses=[]
+  const mid=lot(w,seed), far=lot(w,seed)
+  m.farAt=2250; m.far=mid.m
+  mid.m.farAt=6800; mid.m.far=far.m
+  function shared(...args) { box(...args);mid.box(...args);far.box(...args) }
+  const deadEnd=style==='court'
+  const grass=[0x88946a,0x969873,0x8e996e,0x7e9064][seed%4]
+  shared(0,0,0,100,1.2,100,paving)
+  shared(0,1.2,0,93,.35,93,grass)
+  if(style==='shops') {
+    shared(0,1.55,0,87,.35,86,0x858785)
+    for(let j=-1;j<=1;j++) {
+      const x=j*28,z=j===1?8:-19
+      building(x,z,21,33,j===0?3:2,stone,0x657a80,1)
+      for (const view of [mid,far]) view.box(x,2,z,22,j===0?10:7,34,0xc5c0b2)
+      for(let i=0;i<7;i++)box(x-10+i*3,2,14,1,.25,13,stone)
+      for(let i=0;i<4;i++) tree(x-10+i*7,37,2,8)
     }
-    m.farAt=6200
-    m.far=w.model().box(0,.015,0,.93,.03,.93,0x8e927d)
-    for(const x of [-.21,.21])for(const z of [-.21,.21]) {
-      m.far.box(x,.063,z,.36,office?.18:.085,.31,office?0xb4b7b2:tones[i%tones.length])
-    }
-    const id='valley'+i
-    pool.push(id)
-    p[id]=m
+    return m
   }
-  const occupied=used.slice()
-  for(let z=15;z<61;z+=1.64) for(let x=0;x<56;x+=1.64) {
-    const west=(z-16)*.92, east=z<40 ? 5+z*1.22 : 58-(z-40)*.42
-    if(x<west-6 || x>east || z>52 && x<z*.7-5 || sea(x,z))continue
-    if (z<30 && x>18 && x<24 || rand()<.16)continue
-    if(occupied.some(([u,v,s])=>Math.hypot(u-x,v-z)<s*.55+.83)) continue
-    const type=pool[floor(rand()*pool.length)]
-    const e=put('Valley Block',type,x,z,1.57,0,.25)
-    if(e) { e.min=110;e.radius=300 }
+  const park=style==='park'
+  for(const side of [-1,1]){
+    const street=side*23
+    if(park && side===1) {
+      shared(0,1.55,23,89,.25,42,0x748e55)
+      shared(-16,1.8,23,44,.4,27,0x4a7956)
+      box(-16,2.2,23,1,.2,27,stone)
+      for (const end of [-1,1]) box(-16+end*21,2.2,23,2,2,9,stone)
+      shared(26,1.8,21,21,.4,31,0xc48764)
+      for(let j=-4;j<=4;j++) tree(j*10,42,2,6+rand()*4)
+      continue
+    }
+    const court=deadEnd && side===1
+    shared(court?-12:0,1.55,street,court?76:100,.35,5,paving)
+    if(court) {
+      shared(23,1.55,street,13,.4,11,paving)
+      shared(36,1.55,street,10,5,15,tiles[seed%8])
+      for(let i=-1;i<=1;i++)tree(43,street+i*10,1.6,7)
+    }
+    for(const front of [-1,1]) for(let j=0;j<5;j++) {
+      const x=j*18-36, z=street+front*(11+rand()*2)
+      if(court && j===4)continue
+      const h=rand()<.17?6:3.5, width=10+floor(rand()*4)
+      const paint=tiles[floor(rand()*tiles.length)]
+      if(!j && front===side) {
+        const house=lot(w,seed)
+        house.box(0,0,0,width,h,10,stone)
+        for(let k=0;k<3;k++)house.box(0,h+k,0,width+1,1,12-k*4,paint)
+        house.box(-3,0,-front*5,6,4,5,concrete)
+        house.box(2.6,1.5,-front*5,3,1.5,.6,glass)
+        box(x-3,1.6,street+front*5,5,.28,6,0xc7bdab)
+        m.houses.push({x:x*.01,z:z*.01,m:house.m})
+        continue
+      }
+      // Stucco, stepped roof ridge, projecting garage, short driveway.
+      box(x,1.55,z,width,h,10,rand()<.5?stone:concrete)
+      for(let k=0;k<3;k++)box(x,1.55+h+k,z,width+1,1,12-k*4,paint)
+      box(x-3,1.55,z-front*5,6,3.4,5,concrete)
+      box(x-3,4.95,z-front*5,7,1.25,6,paint)
+      box(x-3,1.6,street+front*5,5,.28,6,0xc7bdab)
+      box(x+2.6,3.1,z-front*5,3,1.5,.6,glass)
+      mid.box(x,1.55,z,width,h,10,stone)
+      mid.box(x,1.55+h,z,width+1,2,12,paint)
+      far.box(x,1.55,z,width+1,h+2,12,paint)
+      if(rand()<.65) {
+        const tx=x+6,tz=street+front*6, height=5+rand()*5
+        tree(tx,tz,1.6,height)
+        mid.box(tx,3,tz,6,height*.72,6,canopy[j])
+      }
+      if(rand()<.13) {
+        box(x+1,1.6,street+front*20,8,.25,4,stone)
+        box(x+1,1.85,street+front*20,7,.25,3,0x548b99)
+      }
+    }
+  }
+  return m
+}
+
+function downtown(w,seed,tall) {
+  const {m,box,tree,building,rand}=lot(w,seed)
+  box(0,0,0,98,1,98,paving)
+  for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++) {
+    const x=i*31,z=j*31
+    box(x,1,z,28,.5,28,0xaaa99a)
+    const floors=(tall?3:1)+floor(rand()*(tall?6:3))
+    if(!i && !j && (tall || seed%2)) {
+      box(x,1.5,z,26,.5,26,lawn)
+      box(x,2,z,6,1,24,stone)
+      box(x,2,z,24,1,6,stone)
+    } else if(!tall && rand()<.43) {
+      for(const side of [-1,1]) {
+        box(x,1.5,z+6*side,21,4,9,concrete)
+        box(x,5.5,z+6*side,22,1,10,tiles[seed%8])
+        box(x,6.5,z+6*side,22,1,6,tiles[seed%8])
+      }
+    } else {
+      building(x-4,z,13,21,floors,rand()<.5?concrete:stone,0x506977,1)
+      box(x+8,1.5,z-4,8,5,13,0x977c6a)
+      box(x+8,6.5,z-4,9,1,14,roof)
+    }
+    for (let k=-1;k<=1;k++)tree(x+10*k,z+12,1.6,5)
+  }
+  return m
+}
+
+// Valley floor from the Peninsula and East Bay to the narrowing gap
+// between the Santa Cruz and Diablo ranges south of San Jose.
+export function valleyBounds(x,z,margin=0) {
+  if(z<5700-margin || z>72700+margin)return false
+  const west=Math.max(-1700,.8*z-19300,1.42*z-54500)
+  const east=Math.min(56800,.86*z+19400,68500-.2*z)
+  return x>west-margin && x<east+margin
+}
+
+// Compact residential courts fit between larger blocks and campus edges.
+function court(w,seed) {
+  const {box,m,tree}=lot(w,seed)
+  box(0,0,0,100,2.4,100,paving)
+  box(0,2.4,0,86,.6,86,meadow)
+  box(-12,3,0,76,.6,10,paving)
+  box(21,3,0,20,.65,17,paving)
+  for(const side of [-1,1])for(let i=0;i<3;i++) {
+    const x=(i-1)*28,z=side*23,color=tiles[(seed+i+side)%8]
+    box(x,3,z,21,7,19,stone)
+    box(x,10,z,23,2,21,color)
+    box(x,12,z,23,3,13,color)
+    box(x-4,3,side*10,8,.6,10,concrete)
+    tree(x+8,side*10,3,13)
+  }
+  return m
+}
+
+// Local traffic loops around the perimeter streets. Each car belongs to
+// its block, so clearing a neighborhood also clears its remaining traffic.
+function traffic(w,block,model,phase) {
+  const lane=block.scale*.482, length=block.scale*.066
+  const car=w.add(model,{name:'Car',x:block.x,z:block.z,y:block.scale*.014,
+    size:length,scale:length,min:52,subdivision:true,update(e,t,dt,d){
+      if(d<e.min)return
+      const path=(phase+t*.19)%4, side=floor(path), u=2*(path-side)-1
+      e.ry=side*PI/2
+      e.x=block.x+lane*(side===0?-1:side===1?u:side===2?1:-u)
+      e.z=block.z+lane*(side===0?u:side===1?1:side===2?-u:-1)
+    }})
+  block.children.push(car)
+}
+
+// Sample the shoreline in survey coordinates. Streets meet at their edges
+// even where the regional map compresses around the Peninsula.
+function valley(w,p,put,sea,occupied,parcel) {
+  const rand=randomFrom(875662), pitch=1800
+  const styles=['homes','court','park','shops']
+  for(let i=0;i<16;i++) p['valley'+i]=subdivision(w,420+i,styles[i%4])
+  for(let i=0;i<4;i++)p['court'+i]=court(w,578+i)
+  const cars=[0x945040,0xc8c6ba,0x384957,0x72828a].map(color=>{
+    const m=w.model().box(0,.16,0,.41,.24,1,color)
+      .box(0,.34,-.05,.39,.17,.56,glass).box(0,.44,-.05,.39,.06,.43,color)
+    m.lattice=true
+    return m
+  })
+  function build(u,v,width) {
+    const small=width<pitch
+    const [x,z]=parcel(u,v)
+    if(sea(x,z) || z>30 && z<41 && x>z-5 && x<z+1.5)return
+    for(const dx of [-1,1])for(const dz of [-1,1]) {
+      // The survey raster holds each shoreline sample to the next row.
+      const [a,b]=parcel(u+dx*width*.45,v+dz*width*.45)
+      if(sea(a,b) || sea(a,b-(b>33?1.4:.38)))return
+    }
+    if(occupied.some(([a,b,s])=>Math.max(abs(a-u),abs(b-v))<s*.51+width*.47))return
+    const f=rand(), type=f<.1?3:f<.19?2:f<.46?1:0
+    const name=small?'Residential Court':['Residential Block','Cul-de-sac','Neighborhood Park','Shopping Center'][type]
+    const id=small?'court'+floor(rand()*4):'valley'+(floor(rand()*4)*4+type)
+    const e=put(name,id,x,z,width*.00075,floor(rand()*4)*PI/2,.44)
+    if(!e)return
+    Object.assign(e,{min:52,radius:width*.26,scale:width,subdivision:true,children:[]})
+    // The corner homes can go first. Keep the driveways behind and attach
+    // any surviving homes to the block for a later, larger bite.
+    for(const house of e.m.houses || []) {
+      const c=cos(e.ry),s=sin(e.ry)
+      const [a,b]=parcel(u+width*(house.x*c+house.z*s),v+width*(house.z*c-house.x*s))
+      e.children.push(w.add(house.m,{x:a*1000,z:b*1000,y:width*.0155,ry:e.ry,
+        name:'Ranch House',size:width*.094,scale:width,min:e.min,subdivision:true}))
+    }
+    traffic(w,e,cars[floor(rand()*4)],rand()*4)
+    return e
+  }
+  for(let j=3;j<41;j++)for(let i=-1;i<32;i++){
+    const u=(i+.5)*pitch,v=(j+.5)*pitch
+    if(!valleyBounds(u,v,-2200*rand()) || build(u,v,pitch))continue
+    for(const dx of [-450,450])for(const dz of [-450,450])build(u+dx,v+dz,pitch/2)
   }
   // Levees and brackish water in the Alviso and Eden Landing complexes.
   for(const [i,[x,z,n]] of [[33.6,38.7,1.52],[35.4,39.6,1.38],[36.8,40.5,1.35],

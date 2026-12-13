@@ -2,7 +2,7 @@ import { models, landmarks } from './planet-models.js'
 import { climate, land } from './planet-map.js'
 import { suspension } from './city-landmarks.js'
 import { Globe, degree, projectCoast } from './globe.js'
-import { southBay } from './south-bay.js'
+import { southBay, valleyBounds } from './south-bay.js'
 import { western, globalCities } from './destinations.js'
 export { orbit } from './planet-orbit.js'
 
@@ -216,10 +216,27 @@ function register(value,origin) {
 }
 const east=x=>register(x,-1620)
 const south=z=>register(z,51)
+// Lay the suburban street grid out in playable metres and map its centres
+// back into survey coordinates for shoreline and land ownership lookups.
+function survey(v,origin) {
+  if(Math.abs(v)<=3600)return origin+v*3.1
+  const sign=Math.sign(v)
+  if(Math.abs(v)>=64000+sign*origin)return v
+  return origin+sign*(11160+(Math.abs(v)-3600)*52840/(60400+sign*origin))
+}
+function parcel(x,z) { return [survey(x,-1620)/km,survey(z,51)/km] }
+function bayScale(x,z) {
+  const u=Math.max(Math.abs(x+1620),Math.abs(z-51))
+  return 1/3.1+(1-1/3.1)*Math.min(1,Math.max(0,(u-11160)/25000))
+}
+function footprint([x,z,size]) {
+  return [east(x*km),south(z*km),size*km*bayScale(x*km,z*km)]
+}
 function alignBay(w,start) {
   for (const e of w.entities.slice(start)) {
     const {x,z}=e
     e.x=east(x); e.z=south(z)
+    if(e.subdivision) continue
     if(e.terrain) {
       e.regional=true
       // Adjacent land columns must share the *same* transformed edge.
@@ -235,8 +252,7 @@ function alignBay(w,start) {
       e.radius=e.size*.2
       continue
     }
-    const u=Math.max(Math.abs(x+1620),Math.abs(z-51))
-    const s=1/3.1+(1-1/3.1)*Math.min(1,Math.max(0,(u-11160)/25000))
+    const s=bayScale(x,z)
     e.scale*=s
     if(!e.signature) e.size*=s
     e.min*=s; e.max*=s; e.radius*=s
@@ -301,7 +317,7 @@ export function coast(w,linked=false) {
   put('Napa Valley','vineyard',15,-61,19)
   put('Point Reyes','forest',-40,-42.2,14.2)
   for(const site of western(w,p)) put(...site).destination=true
-  southBay(w,p,put,sea,used)
+  southBay(w,p,put,sea,used,parcel,footprint)
   const cities=[
     ['Richmond',6,-16,4.8],['San Rafael',-6,-23,7.1],['Vallejo',14,-38,8.3],
     ['Santa Rosa',-26,-73,18],['Concord',34,-21,9],['San Leandro',17,5,5],
@@ -336,11 +352,12 @@ export function coast(w,linked=false) {
       const title={fog:'Fog Bank',sail:'Sailboat',liner:'Ocean Liner',boat:'Cargo Ship'}[kind]
       const e=put(title,kind,x,z,d,0,1,drift(x,z,d,a,d*.37,.16))
       if(fog && e) e.update=(o,t)=>{o.x=(x+d*.29*Math.cos(t*.21+a))*km; o.y=d*.37*km}
-    } else if(x>322+z*.43&&z>-190)
+    } else if(valleyBounds(east(x*km),south(z*km),d*km*.4)) continue
+    else if(x>322+z*.43&&z>-190)
       put('Desert Mesa','mesa',x,z,d,a)
     else if((x>177+z*.48&&x<305+z*.42)||z<-225||f<.17&&d>10)
       put('Mountain Range','mountain',x,z,d,a)
-    else if(f<.52) put('Redwood Grove','forest',x,z,d,a)
+    else if(f<.52 || valleyBounds(east(x*km),south(z*km),12000)) put('Redwood Grove','forest',x,z,d,a)
     else if(f<.79) put('Farmland','vineyard',x,z,d,.12)
     else put('Town','town',x,z,d,.12)
   }

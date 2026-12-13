@@ -3,6 +3,8 @@ import { World } from '../src/world.js'
 import { stages } from '../src/stages.js'
 import { Response } from '../src/response.js'
 import { Panic } from '../src/panic.js'
+import { PerspectiveCamera, Vector3, Sphere, Frustum, Matrix4 } from 'three'
+import { fov, tilt, viewportScale, streetSpan, speedZoom } from '../src/framing.js'
 
 function size(w,d) {
   w.player.d=d
@@ -194,6 +196,36 @@ function arena(d,region=0,sea=false) {
 }
 
 const kinds=Object.keys(arena(10).response.models)
+// Check the actual perspective frustum after the first movement step, then
+// follow the same car until it has driven into the viewport.
+for (const aspect of [390/844,1,16/9,32/9]) for (const [d,x,z,yaw] of [
+  [3.6,9,-3,.25],[7,0,0,.52],[14,45,30,.54],[23,141,-52,.54]
+]) {
+  const w=arena(d), r=w.response
+  r.aspect=aspect
+  w.yaw=yaw
+  Object.assign(w.player,{x,z})
+  w.height=(u,v)=>.08*u+.04*v
+  const camera=new PerspectiveCamera(fov,aspect,.32,60)
+  const dist=streetSpan*viewportScale(aspect)*speedZoom(1)/(2*Math.tan(fov*Math.PI/360))
+  camera.position.set(0,.32+dist*Math.sin(tilt(yaw)),dist*Math.cos(tilt(yaw)))
+  camera.lookAt(0,.32,0)
+  camera.updateMatrixWorld()
+  const frustum=new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+  const car=r.groundTeam(w,'patrol',0)
+  assert(car && car.speed>0)
+  const start=[car.x,car.z]
+  let entered=false
+  for(let i=0;i<150;i++) {
+    r.ground(w,car,1/30,Math.hypot(car.x-x,car.z-z),i/30)
+    const pos=new Vector3(car.x-x,car.y-w.height(x,z),car.z-z).divideScalar(d)
+      .applyAxisAngle(new Vector3(0,1,0),yaw)
+    if(i===0) assert(!frustum.intersectsSphere(new Sphere(pos,Math.hypot(car.m.extent,car.m.top)*car.scale/d)))
+    if (frustum.containsPoint(pos)) { entered=true;break }
+    assert(!car.unloaded && !car.hidden)
+  }
+  assert(entered && Math.hypot(car.x-start[0],car.z-start[1])>.5*d)
+}
 assert.equal(kinds.length,9)
 for (const kind of kinds) {
   const w=arena(1)

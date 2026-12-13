@@ -1,5 +1,6 @@
 import { models } from './planet-models.js'
 import { land } from './planet-map.js'
+import { valleyBounds } from './south-bay.js'
 
 // A sparse extension around each authored map. World coordinates are metres.
 // Parcels and their occupants have different spatial frequencies, so distant
@@ -355,8 +356,8 @@ export class Hinterland {
         if(outer){
           if(d>2900 || hue>.25 || max(abs(u-x),abs(v-z))>7*d)continue
           if(w.offices?.some(o=>Math.abs(u-o.x)+Math.abs(v-o.z)<o.scale+size*.58))continue
-          if(v>9500 && v<61000 && u>0 && u<56000 && size>134 && !w.terrain.waterAt(u,v,d))continue
           if(w.terrain.waterAt(u,v,d)) zone=ocean
+          else if(size>48 && valleyBounds(u,v,size*.5))continue
         } else if(zone===original){
           // Only decorate the otherwise empty outer terraces. The houses
           // and streets inside San Francisco already have their own props.
@@ -379,7 +380,10 @@ export class Hinterland {
           h=w.terrain.surfaceAt(u,v,d)
           if(h<=0 && !outer)continue
           const grassy=w.terrain.kindAt(u,v,d)==='grass'
-          art=outer && size>48 ? dryArt(grassy?meadow:suburb,size,true,value)
+          // The wooded slopes on either side of the valley lie inside
+          // the same view as the first and last streets of the suburbs.
+          const biome=outer && valleyBounds(u,v,12000) ? forest : grassy?meadow:suburb
+          art=outer && size>48 ? dryArt(biome,size,true,value)
             : grassy ? dryArt(forest,min(size,40),true,value)
             : value<.68 ? ['cistern','Water Tower']:['hut','Rooftop Shed']
         } else if(zone===ocean) {
