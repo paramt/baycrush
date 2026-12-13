@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#263335" />
+  <meta name="description" content="A voxel adventure from a picnic in San Francisco to the edge of space. Start small and eat it all." />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <title>Baycrush</title>
+  <script type="module" crossorigin src="./assets/index-pEGjCsKb.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-wTniQD6x.css">
+</head>
+<body>
+  <main id="game">
+    <canvas id="world" aria-label="Baycrush game world"></canvas>
+    <section id="menu" aria-label="Main menu">
+      <canvas class="cover" aria-hidden="true"></canvas>
+      <div class="opening">
+        <h1 aria-label="Baycrush"></h1>
+        <nav>
+          <button class="pixel primary" data-action="play"><i data-icon="play"></i>Play</button>
+          <button class="pixel secondary" data-action="help"><i data-icon="gamepad"></i>How to play</button>
+        </nav>
+      </div>
+    </section>
+    <section id="hud" hidden aria-label="Game progress">
+      <div class="stats">
+        <div class="readout"><img class="avatar" src="./icon.svg" alt="" /><span id="size"></span></div>
+        <div class="meter"><div id="growth"></div></div>
+      </div>
+      <div id="level"></div>
+      <div id="pickup"></div>
+      <div id="radio" role="status" hidden>
+        <div class="channel"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="sender"></span></div>
+        <span id="message"></span>
+      </div>
+      <div id="tips"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or </span>Drag to move</div>
+      <div id="stick" hidden><div></div></div>
+    </section>
+    <div class="tools">
+      <button class="pixel icon" data-action="mute" aria-label="Mute audio" title="Mute audio (M)"><i data-icon="sound"></i></button>
+      <button class="pixel icon" data-action="settings" aria-label="Settings" title="Settings"><i data-icon="settings"></i></button>
+      <button class="pixel icon" data-action="pause" aria-label="Pause" title="Pause (P)" hidden><i data-icon="pause"></i></button>
+    </div>
+    <div id="overlay" hidden>
+      <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle"></section>
+    </div>
+  </main>
+</body>
+</html>
