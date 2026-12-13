@@ -110,6 +110,47 @@ for (const react of ['person','dog']) {
   assert(Math.abs(e.z+17)<.001)
 }
 
+// At picnic scale pigeons notice the player, fan their wings and make a
+// low hop. The bird remains visible, returns to its path and can be eaten
+// at its original size even in midair.
+{
+  const w=new World(...stages[0]), p=w.player
+  const [bird]=w.response.crowd.birds
+  const {e,folded}=bird, poses=new Set()
+  p.x=e.x-.33; p.z=e.z
+  w.started=true
+  for (let i=0;i<64;i++) {
+    size(w,e.size*.91)
+    w.step(0,0,1/60)
+    assert(!e.hidden && !e.dead)
+    if (e.m!==folded) {
+      assert(!e.onGround && e.m.extent>folded.extent)
+      poses.add(e.m)
+    }
+  }
+  assert(poses.size>=5 && e.onGround && e.m===folded)
+  p.x-=3
+  for (let i=0;i<120;i++) {
+    size(w,e.size*.91)
+    w.step(0,0,1/60)
+  }
+  assert.equal(bird.motion,null)
+}
+for (const fps of [30,60]) {
+  const w=new World(...stages[0]), p=w.player
+  const {e,folded}=w.response.crowd.birds[0]
+  p.x=e.x-.36; p.z=e.z
+  let height=0, bite
+  w.onEat=item=>{if (item===e) bite=e.m}
+  for (let i=0;i<fps*2 && !e.dead;i++) {
+    const dx=e.x-p.x,dz=e.z-p.z,dist=Math.hypot(dx,dz)
+    size(w,e.size)
+    w.step(dx/dist,dz/dist,1/fps)
+    height=Math.max(height,e.y)
+  }
+  assert(height>.1 && e.dead && bite && bite!==folded)
+}
+
 // Real Alamo Square actors and the first radio call. Sending a patrol and
 // dismounting officers now follow the call with separate delays.
 {
@@ -189,6 +230,27 @@ for (const [d,region,sea] of [[22,0,false],[180,0,true],[349,0,true],[540000,2,t
   assert.equal(w.food.length,new Set(w.food).size)
 }
 
+// Jets cross singly. A successful pickup cannot pull another pass forward.
+for (const [region,d] of [[0,340],[1,14000],[2,540000]]) {
+  const w=arena(d,region,true), r=w.response, flights=[]
+  const deploy=r.deploy.bind(r)
+  r.deploy=(w,kind,...args)=>{
+    const e=deploy(w,kind,...args)
+    if (e && kind==='jet') {
+      assert(e.size<d)
+      flights.push(w.t)
+    }
+    return e
+  }
+  for(let i=0;i<60*24;i++) {
+    size(w,d)
+    w.step(.3,-.23,1/24)
+    assert(r.units.filter(e=>e.kind==='jet' && !e.dead && !e.hidden).length<=1)
+  }
+  assert(flights.length>=3 && flights.length<=7)
+  for(let i=1;i<flights.length;i++) assert(flights[i]-flights[i-1]>8)
+}
+
 // A late spark only reaches the ring occasionally, with no effect on play.
 {
   const w=arena(620), r=w.response
@@ -215,4 +277,4 @@ for (const region of [3,4]) {
   assert.deepEqual(r.audio,{sirens:0,rotors:0,engines:0})
   assert(!Object.keys(r.models).length)
 }
-console.log('Gradual reactions, recovery, nine responder pickups, sparse late effects and peaceful space passed.')
+console.log('Fleeing pigeons, gradual reactions, recovery, nine responder pickups, sparse flybys and peaceful space passed.')

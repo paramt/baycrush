@@ -189,8 +189,9 @@ export class Hinterland {
   split=new Set()
   constructor(w,region) {
     this.local=region===0
-    this.base=this.local ? 256 : 96000
-    this.offset=this.local ? 0 : 2600000
+    this.coastal=w.coastal
+    this.base=this.local && !this.coastal ? 256 : 96000
+    this.offset=this.local && !this.coastal ? 0 : 2600000
     this.sea=w.groundY
     this.art=scenery(w)
     this.east=[]
@@ -209,6 +210,9 @@ export class Hinterland {
       }
     }
     w.height=(x,z)=>{
+      if (this.coastal && (Math.abs(x)>2450 || z>2469 || z< -1300)) {
+        return w.terrain?.surfaceAt(x,z,w.player.d) ?? 0
+      }
       const h=this.surface(x,z)
       if(h!==undefined)return h
       // Hills, rooftops and beaches in the hand-drawn bands are higher
@@ -227,7 +231,7 @@ export class Hinterland {
   }
 
   zone(x,z) {
-    return this.local ? bayCountry(x,z,this.east) : continental(x/km,z/km)
+    return this.local && !this.coastal ? bayCountry(x,z,this.east) : continental(x/km,z/km)
   }
 
   // Undefined denotes territory owned by the original builders. This query
@@ -345,9 +349,15 @@ export class Hinterland {
         if(hue>(layer===2 ? .32:.54))continue
         const u=(i+.24+.52*random(i,j,pitch+1))*pitch
         const v=(j+.24+.52*random(i,j,pitch+2))*pitch
-        const zone=this.zone(u,v)
+        let zone=this.zone(u,v)
         const size=pitch*(.31+.296*random(i,j,pitch+4))
-        if(zone===original){
+        const outer=this.coastal && zone===original && (abs(u)>4400 || v< -4340 || v>=4079)
+        if(outer){
+          if(d>2900 || hue>.25 || max(abs(u-x),abs(v-z))>7*d)continue
+          if(w.offices?.some(o=>Math.abs(u-o.x)+Math.abs(v-o.z)<o.scale+size*.58))continue
+          if(v>9500 && v<61000 && u>0 && u<56000 && size>134 && !w.terrain.waterAt(u,v,d))continue
+          if(w.terrain.waterAt(u,v,d)) zone=ocean
+        } else if(zone===original){
           // Only decorate the otherwise empty outer terraces. The houses
           // and streets inside San Francisco already have their own props.
           if(!this.local || d>94 || hue>.21 || size>46 || max(abs(u-x),abs(v-z))>8.5*d)continue
@@ -367,9 +377,10 @@ export class Hinterland {
         let h,art
         if(zone===original) {
           h=w.terrain.surfaceAt(u,v,d)
-          if(h<=0)continue
+          if(h<=0 && !outer)continue
           const grassy=w.terrain.kindAt(u,v,d)==='grass'
-          art=grassy ? dryArt(forest,min(size,40),true,value)
+          art=outer && size>48 ? dryArt(grassy?meadow:suburb,size,true,value)
+            : grassy ? dryArt(forest,min(size,40),true,value)
             : value<.68 ? ['cistern','Water Tower']:['hut','Rooftop Shed']
         } else if(zone===ocean) {
           h=this.sea
@@ -386,7 +397,7 @@ export class Hinterland {
         const gain=type==='foam' ? .035:zone===ocean ? .31:.49
         const e=prior||w.add(model,{x:u,z:v,ry:angle,size,scale:size*1.08,name,gain,radius:.21*size})
         e.y=y
-        if(zone===original){e.m=model;e.name=name;e.pitch=w.terrain.pitch}
+        if(zone===original){e.m=model;e.name=name;e.pitch=w.terrain.pitch;e.localProp=true}
         if(zone===ocean){
           e.floatY=y
           e.phase=value*PI*2

@@ -263,7 +263,13 @@ export class View {
       this.starZ+=p.vz*rate
       this.stars.scroll(this.starX,this.starZ)
     }
-    if (mix>0) {
+    if (w.region===1 && mix>0) {
+      // The two scales resolve on the same set of columns. Only the
+      // initial change of lattice needs a short antialiasing pass.
+      const seam=T.MathUtils.smoothstep(mix,0,.09)
+      if(seam<1) this.layer(w,dt,-1,span,angle,dist,win,false)
+      this.layer(w,seam<1?0:dt,seam,span,angle,dist,win,false,w.next)
+    } else if (mix>0) {
       this.layer(w,dt,-1,span,angle,dist,win,false)
       this.layer(w.next,0,mix,span,angle,dist,win,true)
     } else this.layer(w,dt,1,span,angle,dist,win,false)
@@ -276,17 +282,17 @@ export class View {
     this.renderer.render(this.foreground,camera)
   }
 
-  layer(w,dt,blend,span,angle,dist,win,preview) {
+  layer(w,dt,blend,span,angle,dist,win,preview,chart=null) {
     const p=w.player, d=p.d, camera=this.camera
     const cY=Math.cos(w.yaw),sY=Math.sin(w.yaw)
     const ground=preview?cameraFloor(w):this.ground
-    const globe=w.globe?horizon(w):null
+    const globe=chart?horizon(chart):w.globe?horizon(w):null
     const space=w.ground===null
     const r=this.renderer
     const dusk=T.MathUtils.smoothstep(Math.log(d),1.4,5.2)
-    this.sun.intensity=space||globe?3.03:2.84-.63*dusk
+    this.sun.intensity=chart?2.21+.82*w.blend:space||globe?3.03:2.84-.63*dusk
     this.sky.intensity=space?1.25:1.6-.12*dusk
-    this.scene.fog=w.heading?this.haze:null
+    this.scene.fog=w.heading && !chart?this.haze:null
     this.haze.near=dist+span*(1.1-1.65*w.yaw)
     this.haze.far=dist+span*1.59
     const quiet=w.earth?.dead?T.MathUtils.smoothstep(w.t-w.eclipse,.78,4.1):0
@@ -300,12 +306,12 @@ export class View {
     if (globe||w.earth && !w.earth.dead) {
       const g=globe || (preview?w.facing:fromOrbit(w))
       if (Math.abs(g.cx)<g.r+11 && Math.abs(g.cz)<g.r+11) {
-        drawGlobe(v,w,g,camera,this.clock)
+        drawGlobe(v,chart||w,g,camera,this.clock,chart?w:null)
         this.air.show(g.cx,g.cy,g.cz,g.r)
       }
     } else if(w.terrain) w.terrain.draw(v,w,ground,span,camera.aspect,angle,dist)
     const ca=Math.cos(angle),sa=Math.sin(angle),lens=span*.5/dist
-    for (const e of w.entities) {
+    for (const source of chart?[w,chart]:[w]) for (const e of source.entities) {
       if (win===1) break
       if (e.terrain || e.dead || e.earth || e.hidden || d<e.min || d>e.max) continue
       let m=e.m
@@ -315,12 +321,26 @@ export class View {
       let scale=s*(1-win)
       const radius=m.extent*s
       let frame
-      if (globe) {
+      if (chart && source===w) {
+        // The matching atlas model follows the original all the way
+        // through the bend. Don't paint a second, shrinking copy.
+        if (e.destination) continue
+        x*=w.mx
+        z*=w.mz
+        y-=(x*x+z*z)/(2*globe.r)
+        scale*=1-T.MathUtils.smoothstep(w.blend,.36,1)
+      } else if (globe) {
         frame=tangent(globe,e.x,e.z)
         const facing=frame[3]*(camera.position.x-globe.cx)+frame[4]*(camera.position.y-globe.cy)+frame[5]*(camera.position.z-globe.cz)
         if (facing<globe.r-.45) continue
+        if(chart && e.coast) {
+          frame[9]=T.MathUtils.lerp((e.coast.x-p.x)/d,frame[9],w.blend)
+          frame[10]*=w.blend
+          frame[11]=T.MathUtils.lerp((e.coast.z-p.z)/d,frame[11],w.blend)
+        }
         x=frame[9]; z=frame[11]; y+=frame[10]
         scale*=1-T.MathUtils.smoothstep(globe.flight,.78,1)
+        if(chart && !e.coast) scale*=T.MathUtils.smoothstep(w.blend,.17,.94)
       } else if (space && !e.goal) {
         if (preview) scale*=T.MathUtils.smoothstep(w.facing.flight,.61,1)
         if (!e.outer) {
@@ -338,7 +358,7 @@ export class View {
           || (top-.32)*ca-(rz-radius)*sa < -half
           || (low-.32)*ca-(rz+radius+.5*shadow)*sa > half) continue
       const pixels=Math.max(2*m.extent,m.top-m.bottom)*s*innerHeight/span
-      const sink=w.terrain && (e.onGround || !e.update && !e.kit) && e.size<d*1.8 ? w.terrain.depth(e.x,e.z)/d:0
+      const sink=source.terrain && (e.onGround || !e.update && !e.kit) && e.size<d*1.8 ? source.terrain.depth(e.x,e.z)/d:0
       if (e.goal) {
         corona(v,this.air,x,y,z,scale*.5,this.clock)
         v.glow=1.84+.13*Math.sin(this.clock*2.1)

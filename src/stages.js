@@ -1,12 +1,12 @@
 import { city } from './city.js'
-import { coast, atlas, orbit, passingTraffic } from './planet.js'
+import { coast, atlas, orbit } from './planet.js'
 import { Response } from './response.js'
 import { World, clamp } from './world.js'
-import { degree, nearest, circumference } from './globe.js'
+import { degree, nearest, circumference, projectCoast } from './globe.js'
 import { land } from './planet-map.js'
 import { Forage } from './forage.js'
 import { Hinterland } from './hinterland.js'
-import { installFractures, transferFracture } from './fracture.js'
+import { installFractures } from './fracture.js'
 import { horizon } from './round.js'
 
 // Install the local response after the town, its occupants and ordinary
@@ -15,7 +15,15 @@ function populate(build,region) {
   return w=>{
     w.region=region
     build(w)
+    if (region===0) {
+      // Both the streets and the entire West Coast share a surface, a
+      // collision list, a water table and one persistent damage history.
+      // No second San Francisco is built beneath a cleared neighbourhood.
+      w.coastal=true
+      coast(w,true)
+    }
     if (region<2) installFractures(w,region)
+    w.places=w.food.filter(e=>e.breakable || e.destination)
     if (region<=1) {
       const outer=new Hinterland(w,region)
       const small=region===0 ? new Forage(w) : null
@@ -23,7 +31,6 @@ function populate(build,region) {
         outer.step(world,dt)
         small?.step(world,dt)
       }}
-      if (region===0) passingTraffic(w,undefined,10)
     }
     w.response=new Response(w,region)
   }
@@ -38,28 +45,36 @@ export const stages = [
   [populate(orbit,3), 2200000, 1392700000, 'Outer Space']
 ]
 
-// The existing location pin describes where the player already is.
-// Leave the broad survey name in place as the next view first opens.
+// The pin follows the place under the player, independent of which
+// resolution is painting it. Never announce an internal scale change.
 export function locationName(w,stage) {
   const {x,z,d}=w.player
   const title=stages[stage][3]
-  if (stage===0) {
+  for (const e of w.places) {
+    if (e.dead || d<e.min || d>e.size*1.12 || !e.m.parts.length) continue
+    const distance=w.globe ? w.globe.distanceSquared(w.player,e) : (x-e.x)**2+(z-e.z)**2
+    if (distance<(.43*e.m.extent*e.scale)**2) return e.name.split(' · ')[0]
+  }
+  if (stage<=1) {
+    const district=w.offices?.find(o=>!o.dead && Math.hypot(x-o.x,z-o.z)<.68*o.scale && d<2*o.scale)
+    if (district) return district.locality
     if (Math.abs(x)<2450 && z>-1370 && z<2350) {
       if (d>=4 || Math.abs(x)>40 || Math.abs(z)>31) return 'San Francisco'
       return Math.hypot(x,z+8)>2 ? 'Alamo Square' : title
     }
-    if (x< -4800 || x< -2500 && z>-2030) return 'Pacific Ocean'
-    if (w.terrain.waterAt(x,z,d)) return 'San Francisco Bay'
-    if (x>2600) return 'East Bay'
-    if (z< -2000) return 'North Bay'
-    if (z>2300) return 'The Peninsula'
-    return 'San Francisco'
-  }
-  if (w.t<3) return title
-  if (stage===1) {
-    if (x< -620000 || x< -50000 && w.terrain.waterAt(x,z,d)) return 'Pacific Ocean'
+    if (x< -620000 || (x< -2450 || z>57000) && w.terrain.waterAt(x,z,d)) return 'Pacific Ocean'
+    if (z>30000 && z<72500 && x>9000 && x<59000) return 'South Bay'
+    if (z>2300 && z<40500 && x> -7900 && x<18000 && !w.terrain.waterAt(x,z,d)) return 'The Peninsula'
+    if (Math.abs(x)<21500 && Math.abs(z)<34000) {
+      if (w.terrain.waterAt(x,z,d)) return 'San Francisco Bay'
+      if (x>2600) return 'East Bay'
+      if (z< -2000) return 'North Bay'
+      return 'San Francisco'
+    }
+    if (Math.hypot(x-207000,z+144000)<52000) return 'Lake Tahoe'
+    if (Math.hypot(x-247000,z-4000)<56000) return 'Yosemite'
     if (x>1150000) return 'North America'
-    return title
+    return 'Pacific Coast'
   }
   if (stage===2) {
     const v=nearest(z,0), pole=circumference*.25
@@ -68,7 +83,12 @@ export function locationName(w,stage) {
     const lon=nearest(x+(flip?2*pole:0),0)/degree
     if (lat>70) return 'Arctic'
     if (lat< -70) return 'Antarctica'
-    if (land(lon,lat)) return title
+    if (land(lon,lat)) {
+      if (lon< -34) return lat>12?'North America':'South America'
+      if (lon>108 && lat< -9) return 'Oceania'
+      if (lon<47 && lat<36) return 'Africa'
+      return lon<53?'Europe':'Asia'
+    }
     if (lat< -55) return 'Southern Ocean'
     if (lon< -90 || lon>135 || lon< -67 && lat<12) return 'Pacific Ocean'
     return lon>22 ? 'Indian Ocean':'Atlantic Ocean'
@@ -77,29 +97,13 @@ export function locationName(w,stage) {
   return Math.hypot(x,z)>36500000 ? 'Deep Space':title
 }
 
-// The street plan and coastal map share one grid centred at Alamo Square.
-// Register the coast on the world chart, then the chart in orbital space.
-function project(stage,x,z) {
-  if (stage===1) return [x,z]
-  if (stage===2) return [-122.41*degree+x*degree/88000,-37.77*degree+z*degree/111000]
-  return [7700000,0]
-}
-
-// These are represented in more than one survey. A second view of a
-// missing landmark must not make it edible a second time.
-const shared=new Set(['Golden Gate Bridge','Bay Bridge','Angel Island','Alcatraz',
-  'Treasure Island','Marin Headlands','Daly City','San Diego','Los Angeles','Las Vegas'])
-
 function position(w,previous,dt) {
   const p=previous.player
-  const [x,z]=project(w.region,p.x,p.z)
+  const [x,z]=w.globe ? projectCoast(p.x,p.z) : [7700000,0]
   Object.assign(w.player,{x,z,d:p.d,vx:0,vz:0})
   w.mass=p.d**3
   for (const [a,b] of previous.pairs) {
-    if (a.dead) {
-      b.dead=true
-      if (a.name==='Golden Gate Bridge') w.bridgeGone=true
-    } else if (a.fracture?.cut) transferFracture(a,b)
+    if (a.dead) b.dead=true
   }
   w.step(0,0,dt)
   w.player.vx=p.vx
@@ -113,44 +117,74 @@ function position(w,previous,dt) {
   }
 }
 
-// Prepare the next survey before the current one retires. During the
-// overlap, both run their ships, sky and terrain live. Only the active
-// simulation handles bites, so a crossing never grants duplicate mass.
+// Prepare the next survey before the current one retires. Both run their
+// ships, sky and terrain live. Transfer contact to the emerging globe as
+// its models become dominant, keeping one mass and one bite per object.
 export function overlap(previous,dt) {
+  if (previous.region===0) return previous
   const stage=previous.region+1
   if (stage>=stages.length) return
   if (!previous.next) {
     const [build,,end]=stages[stage]
     previous.next=new World(build,previous.player.d,end)
     const old=new Map()
-    for (const e of previous.food) if (shared.has(e.name)) old.set(e.name,e)
+    for (const e of previous.food) if (e.destination) old.set(e.name,e)
     previous.pairs=[]
-    for (const e of previous.next.food) if (old.has(e.name)) previous.pairs.push([old.get(e.name),e])
+    for (const e of previous.next.food) if (e.coast && old.has(e.name)) {
+      // Reuse the original skyline, down to the last procedural rooftop.
+      const original=old.get(e.name)
+      e.m=original.m
+      previous.pairs.push([original,e])
+    }
   }
   position(previous.next,previous,dt)
+  if (dt && previous.started && previous.globeContact) {
+    const next=previous.next
+    next.onEat=previous.onEat
+    next.collect()
+    previous.mass=next.mass
+    for(const [a,b] of previous.pairs) if(b.dead) a.dead=true
+  }
   return previous.next
 }
 
 export function survey(world,dt) {
-  if (world.region>=stages.length-1) return
+  if (world.region===0 || world.region>=stages.length-1) return
   const size=world.player.d/world.end
-  if (size<.68) return
+  const coast=world.region===1
+  if (size<(coast ? .27 : .68)) return
   // Resolve the overlap even when the player coasts over empty water
   // without growing. No frame should hold two maps indefinitely, or
   // require eating more surface objects after leaving the atmosphere.
-  if (world.started && size>=.74) {
-    world.crossing=Math.min(1,(world.crossing||0)+dt/2.45)
+  const t=coast ? clamp((size-.32)/.68,0,1) : clamp((size-.74)/.26,0,1)
+  const amount=t*t*(3-2*t)
+  world.globeContact=coast && amount>=.62
+  if (world.started && (world.globeContact || (!coast && size>=.74))) {
+    world.crossing=Math.min(1,(world.crossing||0)+dt/(coast?4.5:2.45))
     world.departure=world.crossing**2*(3-2*world.crossing)
   }
-  const t=clamp((size-.74)/.26,0,1)
-  world.blend=1-(1-t*t*(3-2*t))*(1-(world.departure||0))
+  world.blend=1-(1-amount)*(1-(world.departure||0))
   if (world.blend>=1) world.finished=true
   overlap(world,dt)
+  if (coast) {
+    // Conserve speed on screen as the geographic grid foreshortens.
+    // Both steering and rendering use the same metres per map unit.
+    const latitude=world.next.player.z*(2*Math.PI/circumference)
+    const longitudeScale=Math.max(.26,Math.abs(Math.cos(latitude)))
+    world.mx=1+world.blend*(longitudeScale*degree/88000-1)
+    world.mz=1+world.blend*(degree/111000-1)
+  }
 }
 
 export function atScale(stage,previous) {
   const [build,start,end]=stages[stage]
   if (!previous) return new World(build,start,end)
+  if (previous.region===0 && stage===1) {
+    previous.finished=false
+    previous.end=end
+    previous.region=previous.response.region=1
+    return previous
+  }
   const w=overlap(previous,0)
   w.started=previous.started
   return w

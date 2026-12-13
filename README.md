@@ -2,7 +2,9 @@
 
 Start as a 4 cm black hole on an Alamo Square picnic blanket. Steer into anything small enough to swallow. The ring cuts a channel through the blanket, turf and pavement as you move. Return when you're bigger to swallow whole trees, buildings and city blocks.
 
-At first a dog might turn its head. Come closer and park visitors pick up their pace, then break into a run. Drivers slow down before they swerve. Police cars pull up and helicopters circle overhead. Keep growing and the National Guard sends in transports, tanks and jets. Every responder is edible. Only at hundreds of metres across will you see an occasional flare dissolve harmlessly into your ring.
+The first pigeons flutter out of your way while you're still small enough to hide in the grass. Come closer and park visitors pick up their pace, then break into a run. Drivers slow down before they swerve. Police cars pull up and helicopters circle overhead. Keep growing and the National Guard sends in transports, tanks and an occasional jet. Every responder is edible. Only at hundreds of metres across will you see an occasional flare dissolve harmlessly into your ring.
+
+Explore the towers of SoMa, the Mission Bay waterfront and the campuses around the South Bay. Take a bite out of Apple Park, carve a second opening to the Pacific or follow the Sierra Nevada from Yosemite to Lake Tahoe. Water spreads through connected channels. An inland excavation stays dry until the sea reaches it. As the horizon curves, the western landmarks stay in place and the rest of the world comes into view.
 
 Listen for the picnic tune turning minor, the first orchestral downbeat over the skyline and the choir in orbit. Swallow Earth and the orchestra falls silent. Drift through the outer planets and **eat the Sun to win**. Short radio captions follow the city response even with audio muted. Turning off camera effects removes impact shake.
 
@@ -21,8 +23,8 @@ Explore in any direction, even when you're still tiny. The readout shows diamete
 
 Use a current Node.js release with npm. Run `npm run dev` to play [Baycrush on port 5175](http://127.0.0.1:5175/). The standard production build is in `dist/index.html` with its accompanying assets. The portable edition is assembled separately from that same build.
 
-- `npm test` exercises voxel geometry, partial destruction, erosion, water, crowds, the music scheduler and growth through the final Sun collision. It also crosses former boundaries, circles the globe and revisits previously eaten objects.
-- `npm run test:chaos` checks fourteen encounters in the browser and renders the score from the picnic through the ending. Run `node tests/score.mjs --preview` for a 56-second audio sample in the temporary folder.
+- `npm test` exercises voxel geometry, partial destruction, erosion, crowds, the music scheduler and growth through the final Sun collision. It also checks office and landmark placement, floods a cut across San Francisco, revisits eaten objects and checks screen-relative steering across both poles.
+- `npm run test:chaos` checks fifteen encounters in the browser and renders the score from the picnic through the ending. Run `node tests/score.mjs --preview` for a 56-second audio sample in the temporary folder.
 - `npm run test:browser` covers UI, audio, touch and an accelerated end-to-end run.
 - `npm run test:scenes` renders repeatable views from the picnic through the Sun, including the half bridge and each change of scale.
 - `npm run test:offline` runs the browser controls against the standalone file with networking disabled. Build the game first.

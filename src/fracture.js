@@ -2,7 +2,7 @@
 // their constructive boxes in model space, then move the two origins to the
 // new footprints. The renderer and suction effect use the same two meshes.
 const {abs,cos,sin,max,min,ceil} = Math
-const spans=new Set(['Golden Gate Bridge','Bay Bridge','East Span'])
+const spans=new Set(['Golden Gate Bridge','Bay Bridge','East Span','Dumbarton Bridge','San Mateo Bridge'])
 const buildings=new Set([
   'Office Tower','Apartment House','Apartments','Warehouse',
   'Palace of Fine Arts','Coit Tower','Transamerica Pyramid','Salesforce Tower',
@@ -25,7 +25,7 @@ export function installFractures(w,region) {
     }
     if(e.terrain || e.update || e.fracture || !e.m.parts.length)continue
     const bridge=spans.has(e.name)
-    if(!bridge && !(region===0 ? buildings:coast).has(e.name))continue
+    if(!bridge && !e.breakable && !(region===0 ? buildings:coast).has(e.name))continue
     e.fracture={make,bridge,whole:e.size}
   }
   // A building may belong directly to its block and to a row on that
@@ -194,6 +194,7 @@ function split(e,b,alongX,sign) {
   const f=e.fracture, cut=alongX?b.x:b.z
   const quarter=(alongX?b.w:b.h)*.25, offsets=[cut-quarter,cut+quarter]
   const halves=divide(f.make,e.m,alongX,cut,offsets)
+  if(e.m.lattice)for(const half of halves)half.lattice=true
   const sweep=f.bridge?(alongX?'x':'z'):'y'
   const first=sign>0?1:0, second=1-first
   const a=volume(halves[first],sweep), c=volume(halves[second],sweep)

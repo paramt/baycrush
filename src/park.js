@@ -281,11 +281,30 @@ export function park(w) {
     }
   }
 
+  // Wing poses are shared by the entire flock. Separate rows of coverts
+  // and dark primaries fan out from each shoulder as a pigeon takes off.
+  const pigeon=recipes.pigeon.m
+  const wings=Array.from({length:10},(_,i)=>{
+    const frame=w.model()
+    for (const part of pigeon.parts) {
+      frame.box(part.x,part.y,part.z,part.a,part.b,part.c,part.color)
+    }
+    const angle=-.28+i*.16
+    for (const side of [-1,1]) for (let j=0;j<6;j++) {
+      const r=.021+j*.033, tip=j>=3
+      const x=side*(.055+Math.cos(angle)*r), y=.093+Math.sin(angle)*r
+      const feather=tip ? (j===5?'#43526b':'#596580') : (j===2?'#8591a3':'#a9b9c9')
+      frame.box(x,y,-.007-j*j*.002,.038,.036,.158-j*.013,feather)
+      if (tip) frame.box(x,y+.002,.04-j*j*.002,.034,.026,.024,'#c3ccd2')
+    }
+    return frame
+  })
+
   // Short animated patrols on lawn. The tiny hops distinguish walking,
   // sniffing and pecking, without skeletal animation on individual voxels.
   function wander(key, x, z, radius, speed, scale) {
     const phase = angle(), dir = sign()
-    add(key,x,z,0,scale,{
+    const e=add(key,x,z,0,scale,{
       update(e,t) {
         const a = phase + t*speed*dir
         e.x = x + Math.cos(a)*radius
@@ -294,6 +313,7 @@ export function park(w) {
         e.y = .027 * scale * Math.abs(Math.sin(8*t+phase))
       },
     })
+    if (key==='pigeon') { e.react='pigeon'; e.wings=wings }
   }
   wander('corgi', 1.78,-7.55,.69,.82,.94)
   wander('pup',-.34,-10.27,.84,.67,.79)
@@ -358,4 +378,3 @@ export function park(w) {
     w.add(turf,{x,z,y:-r()*.0006,size:Math.max(width,depth)*.86,name:'Lawn',terrain:'grass',min:.18,gain:.13})
   }
 }
-

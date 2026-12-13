@@ -85,7 +85,7 @@ function sizeHUD() {
   if (place!==candidate) {
     candidate=place
     candidateSince=world.t
-  } else if (world.t-candidateSince>.7 && ui.level.textContent!==place) {
+  } else if (world.t-candidateSince>.34 && ui.level.textContent!==place) {
     ui.level.innerHTML=icon('pin')+place
   }
   const start = stages[0][1]
@@ -103,10 +103,10 @@ function sizeHUD() {
   }
 }
 
-function eat(e,group) {
+function eat(e,group,source=world) {
   total++
-  if (world.player.d>e.max) return
-  view.eat(e,world,group)
+  if (source.player.d>e.max) return
+  view.eat(e,source,group)
 }
 
 function impact({name,ratio,earth,goal,partial}) {
@@ -132,16 +132,17 @@ function enter(stage,previous) {
   world.onEvent = (type,volume)=>sound.event(type,volume)
   sound.react(world.player.d,world.response.audio)
   view.impact=impact
-  view.enter(world,!!previous)
+  if (world!==previous) view.enter(world,!!previous)
   view.motion = settings.motion
   sound.phase = phase===0 ? 0 : phase+1
   transition = 0
   lastPop = -2
   lastSize = ''
   ui.tips.style.opacity = phase===0?1:0
-  announce(stages[stage][3])
+  if (!previous) announce(locationName(world,stage))
+  else if (previous!==world) candidateSince=world.t
   sizeHUD()
-  view.render(world,0)
+  if (!previous) view.render(world,0)
 }
 
 let candidate, candidateSince

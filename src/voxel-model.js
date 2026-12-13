@@ -164,10 +164,10 @@ export function voxelModel(m,pixels) {
   let item=cache.get(m)
   if(!item) {
     const p=m.parts[0]
-    const native=m.parts.length>300 && p.a===p.b && p.b===p.c
+    const native=m.lattice || m.parts.length>300 && p.a===p.b && p.b===p.c
       && m.parts[1].a===p.a && m.parts[2].a===p.a
     const diameter=max(2*m.extent,m.top-m.bottom)
-    const pitch=native ? p.a : diameter/16
+    const pitch=m.lattice ? .01 : native ? p.a : diameter/16
     item={native,raw:{parts:m.parts,extent:m.extent,top:m.top,bottom:m.bottom,pitch},levels:[]}
     cache.set(m,item)
   }

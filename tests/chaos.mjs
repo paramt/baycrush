@@ -31,11 +31,14 @@ window.encounter = (map,d,x,z,seconds,vx,vz) => {
   view.render(w,.02)
   const actors=r.crowd ? [...r.crowd.people,...r.crowd.cars]:[]
   const watching=actors.some(a=>a.motion?.look>.1&&!a.motion.flight)
-  return {watching,audio:r.audio,units:r.units.filter(e=>!e.dead&&!e.hidden).map(e=>e.kind),tension:sound.tension,
+  const airborne=r.crowd?.birds.some(({e,folded})=>!e.dead && !e.hidden && !e.onGround &&
+    e.m!==folded && e.y>.08 && Math.hypot(e.x-x,e.z-z)<3.5*d)
+  return {watching,airborne,audio:r.audio,units:r.units.filter(e=>!e.dead&&!e.hidden).map(e=>e.kind),tension:sound.tension,
     shots:r.shots.length, events, marks:r.crowd?.marks.length, level:r.level, size:ui.size.innerText}
 }
 `
 const cases=[
+  ['pigeon',0,.19,1.22,-9.92,.43,0,0],
   ['glance',0,.75,4,-6,.5,.12,.02],
   ['flee',0,1.25,4,-6,.36,.2,.1],
   ['yield',0,2.5,39,-12,.55,.12,0],
@@ -52,7 +55,7 @@ const cases=[
   ['mobile-guard',0,20,34,20,2.46,.14,.11],
 ]
 const expected={
-  glance:[], flee:[], yield:[], swerve:[], patrol:['patrol','officer'], police:['policeHeli','officer'],
+  pigeon:[], glance:[], flee:[], yield:[], swerve:[], patrol:['patrol','officer'], police:['policeHeli','officer'],
   guard:['truck','guard','heli'], armor:['guard','tank','heli'], air:['jet'],
   'bay-fleet':['ship','jet'], 'sea-fleet':['ship','jet'], 'atlas-fleet':['ship','jet'],
   'orbit-quiet':[], 'mobile-guard':['guard','tank','heli']
@@ -75,6 +78,8 @@ try {
     const result=await page.evaluate(a=>window.encounter(...a),args)
     console.log(name, result.size, result.tension.toFixed(2), result.units.join(' '),result.shots,'shots',result.events)
     for (const kind of expected[name]) assert(result.units.includes(kind),name+' missing '+kind)
+    if (name==='pigeon') assert(result.airborne && !result.events.panic)
+    assert(result.units.filter(kind=>kind==='jet').length<=1)
     if (name==='glance') assert(result.watching && !result.events.panic)
     if (name==='yield') assert(!result.events.skid && !result.marks)
     if (name==='flee') assert(result.events.panic && !result.events.skid)

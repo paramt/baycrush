@@ -114,25 +114,6 @@ export function pyramid(w) {
   return m
 }
 
-export function salesforce(w) {
-  const m = w.model()
-  for(let i=0;i<31;i++){
-    const y = i*8+4
-    const width = 60 - (i/30)**3 * 19
-    const color = i>27 ? '#c8e9f0' : i>19 ? '#7fbbd9' : '#5792b3'
-    m.box(0,y,0,width,8,width*.62,color)
-    m.box(0,y,0,width*.62,8,width,color)
-    m.box(0,y,0,width*.88,8,width*.88,color)
-    if(i<=27){
-      m.box(0,y+3.71,0,width+.5,1.2,width*.64,silver)
-      m.box(0,y+3.71,0,width*.64,1.2,width+.5,silver)
-      m.box(0,y+3.71,0,width*.9,1.2,width*.9,silver)
-    }
-  }
-  m.box(0,250,0,28,4,28,'#99b2bf')
-  return m
-}
-
 export function dome(w, golden) {
   const m = w.model()
   const roof = golden ? '#aa693e' : '#657e81'

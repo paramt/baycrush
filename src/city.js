@@ -4,6 +4,7 @@ import {
 import { park } from './park.js'
 import { parkProps } from './park-props.js'
 import * as landmarks from './city-landmarks.js'
+import { sfOffices } from './sf-offices.js'
 
 // A hand-plotted, compressed city. +X is east, -Z north. The Richmond, Sunset,
 // waterfront, bay and peninsula follow a 92 by 74 m sampling grid. The origin
@@ -45,7 +46,7 @@ function hill(i,j) {
     rise(-13,-10,6.4,5.7,86) + rise(-20,-5,6.7,3.3,50) + rise(-7,10,6,5,137)
     + rise(-6,15,5.6,6,78) + rise(6,-10,3.7,5,58) + rise(9,-13,2,1.9,46)
     + rise(3,17,6,4,55) + rise(-4,-8,6,3,34) + rise(-8,24,12,9,85)
-    + rise(11,9,3.2,3.4,45)
+    + rise(8.8,12.5,2.7,3.4,45) // Potrero Hill, west of the flat Mission Bay waterfront
   )/5)*5
 }
 function ecology(i,j) {
@@ -285,7 +286,7 @@ function cityBlocks(w,pick,kit,lawnItems) {
   const marks = intersection(w)
   const surface = new Map()
   const buildings = new Map([
-    [key(12,-5),[landmarks.salesforce(w),98,'Salesforce Tower']],
+    ...sfOffices(w,key),
     [key(10,-9),[landmarks.pyramid(w),91,'Transamerica Pyramid']],
     [key(5,-1),[landmarks.dome(w,false),52,'City Hall']],
     [key(-4,-14),[landmarks.dome(w,true),46,'Palace of Fine Arts']],
@@ -325,7 +326,8 @@ function cityBlocks(w,pick,kit,lawnItems) {
         name='Alamo Square'
         size=58
       } else if(land) {
-        place(land[0],0,0,land[1],land[2])
+        const building=place(land[0],0,0,land[1],land[2])
+        if(land[3])building.breakable=true
         size=max(size,land[1]*1.19)
       } else if ((j===4 || j===5) && i>=12 && i<=14) {
         size=38
@@ -414,6 +416,7 @@ function traffic(w,pick,kit) {
     run(false,(i+.5)*W,-615,450,i===0?4:10,i===0)
   }
   run(false,7.5*W,-1030,222,8,true)
+  run(false,11.5*W,5.5*D,10.5*D,6) // Third Street through Mission Bay
   run(true,-7.5*D,-210,1110,7,true)
 }
 
@@ -620,11 +623,11 @@ function marineTraffic(w,pick) {
     sail('Sailboat',[x,z],[x+190,z+430],33+w.random()*32,w.random())
   }
   const jet=airplane(w)
-  for(let i=0;i<13;i++){
+  for(let i=0;i<3;i++){
     const a=w.random()*2*PI, u=Math.cos(a), v=Math.sin(a)
     const phase=w.random(), h=170+w.random()*160
     const scale=.9+w.random()*1.54, rate=.015+w.random()*.023
-    const shift=(i-6)*380
+    const shift=(i-1)*1870
     w.add(jet,{name:'Jetliner',size:44*scale,scale,ry:a,min:27,
       update(e,t){
         const run=((phase+t*rate)%1-.5)*8800

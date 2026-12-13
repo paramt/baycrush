@@ -74,7 +74,6 @@ export class Response {
       w.onEvent?.('guard')
     } else if (level===5) {
       this.radio(w,'Air command','Inbound over San Francisco.')
-      w.onEvent?.('air')
     } else if (level===6) {
       this.radio(w,'Dispatch','We’ve lost contact with half the city.')
     } else if (level===7) {
@@ -239,25 +238,19 @@ export class Response {
     e.y+=(y-e.y)*min(1,dt*5)
   }
 
-  formation(w) {
+  flyby(w) {
     const p=w.player, d=p.d
     const [x,z,a]=this.entry(w,(this.random()-.5)*2.65,5.95)
-    // A flyby begins as a single aircraft. Pairs and loose chevrons pass
-    // over the city later, then thin out as continents come into view.
-    const course=atan2(p.x+p.vx*d*.41-x,p.z+p.vz*d*.41-z)
-    const speed=d*4.85
-    const scale=max(1,d*(.019+this.random()*.007))
-    const group=this.region===2 || d<115 ? [0] : this.random()<.55 ? [0,1] : [0,1,-1]
-    for (const i of group) {
-      const dx=(i*cos(course)*.77+abs(i)*sin(a)*.64)*d
-      const dz=(-i*sin(course)*.77+abs(i)*cos(a)*.64)*d
-      const e=this.deploy(w,'jet',x+dx,z+dz,course,scale)
-      if (!e) break
-      e.vx=sin(course)*speed
-      e.vz=cos(course)*speed
-      e.y+=.15*d*i
-    }
-    w.onEvent?.('air',this.region===2 ? .2 : .47)
+    // A lone plane crosses the view on a slightly offset path. It can
+    // still be intercepted, but most passes leave the player in the clear.
+    const drift=(this.random()<.5 ? -1 : 1)*(.45+this.random()*1.28)
+    const course=atan2(p.x+(p.vx*.39+cos(a)*drift)*d-x,
+      p.z+(p.vz*.39-sin(a)*drift)*d-z)
+    const e=this.deploy(w,'jet',x,z,course,max(1,d*(.017+this.random()*.006)))
+    if (!e) return
+    e.vx=sin(course)*d*4.18
+    e.vz=cos(course)*d*4.18
+    w.onEvent?.('air',this.region===2 ? .12 : .26)
   }
 
   ship(w) {
@@ -311,7 +304,7 @@ export class Response {
       if (d>=18 && d<128 && due('tank',2,2.58,1.42)) this.groundTeam(w,'tank',side*.26)
       if (d>=14 && d<390 && due('heli',d<32?1:2,3.24,1.36)) this.helicopter(w,'heli')
     }
-    if (d>=52 && due('jet',this.region===2?1:3,this.region===2?6.5:3.75,.83)) this.formation(w)
+    if (d>=52 && due('jet',1,this.region===2?14:9.8,.83)) this.flyby(w)
     if (d>=165 && due('ship',this.region===2?1:2,this.region===2?5.8:2.8,.48)) this.ship(w)
   }
 

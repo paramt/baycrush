@@ -3,6 +3,14 @@
 import { gameUrl, browser, capturePath } from './chromium.mjs'
 import assert from 'node:assert/strict'
 const pages = [
+  ['mission',0,45,1090,559,0], ['salesforce',0,77,1104,-355,0],
+  ['anthropic',0,24,1004,-208,0], ['warehouses',0,35,678,258,0],
+  ['south',0,4800,30500,41350,0], ['campus',0,1190,32480,48700,0],
+  ['nvidia',1,1090,37040,44210,0], ['google',1,1140,27365,36700,0],
+  ['meta',1,860,17460,29800,0], ['stanford',1,1130,17906,37400,0],
+  ['sj',1,1660,45300,50100,0], ['bay-wide',0,8900,20400,37000,0],
+  ['yosemite',1,20000,252000,37000,0],['tahoe',1,18000,208000,-114000,0],
+  ['nyc',2,175000,-5560000,-3120000,0], ['tokyo',2,175000,11160000,-2760000,0],
   ['gingham',0,.04,0,-8,0], ['weave',0,.049,0,-8,38],
   ['dirt',0,1.1,4,-6,50], ['street',0,6.9,43,0,46], ['city',0,22,-39,63,48],
   ['bridge',0,242,-1380,-1480,0], ['ocean',0,350,-1660,-1690,64],
@@ -24,6 +32,9 @@ const pages = [
   ['giants',3,88000000,0,0,0],
   ['first-span',0,606,-1640,-2164,1],['last-span',0,606,-1640,-2164,31],
   ['blend-city',0,2100,0,120,0],['blend-coast',1,147000,0,0,0],
+  ['coast-1',1,53500,0,0,0],['coast-2',1,67500,0,0,0],['coast-3',1,85000,0,0,0],
+  ['coast-4',1,114000,0,0,0],['coast-5',1,167000,0,0,0],
+  ['strait',0,510,-2500,-110,186],
   ['blend-earth',2,1870000,-9550000,-2950000,0],
 ]
 const errors = []
@@ -53,7 +64,8 @@ try {
       w.onEat=(e,g)=>v.eat(e,w,g)
       // Freeze pickup growth to inspect the same lattice after a passage.
       for(let i=0;i<f;i++) {
-        w.step(.85,.33,1/60)
+        if (a===0 && d===510) w.step(1,0,1/60)
+        else w.step(.85,.33,1/60)
         p.d=d; w.mass=d**3
         for(const part of v.swallow) part.age+=1/60
         for(const spark of v.sparks) spark.age+=1/60

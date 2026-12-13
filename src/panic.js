@@ -28,6 +28,7 @@ function destination(a,s,block) {
 }
 
 export class Panic {
+  birds=[]
   people=[]
   cars=[]
   marks=[]
@@ -41,6 +42,11 @@ export class Panic {
     let id=0
     for (const e of w.entities) {
       if (!e.react) continue
+      if (e.react==='pigeon') {
+        const seed=((this.birds.length+1)*.618034)%1
+        this.birds.push({e,seed,folded:e.m,motion:null,next:0})
+        continue
+      }
       const driver=e.react==='parked'||e.react==='car'
       const seed=(++id*.618034)%1
       const dog=e.react==='dog'
@@ -58,10 +64,80 @@ export class Panic {
   step(w,dt) {
     if (dt<=0) return
     const d=w.player.d
+    if (d<4.6) this.flock(w,dt)
     if (d>.31 && d<28) this.react(this.people,w,dt,min(23,2.1+3.36*d),false)
     if (d>1.58 && d<190) this.react(this.cars,w,dt,min(48,7+3.3*d),true)
     while (this.marks.length && this.marks[0].t<=w.t-1.65) this.marks.shift()
     while (this.clouds.length && this.clouds[0].t<=w.t-.38) this.clouds.shift()
+  }
+
+  flock(w,dt) {
+    const p=w.player,d=p.d
+    const range=min(2.4,.128+2.94*d)
+    for (const bird of this.birds) {
+      const {e,seed}=bird
+      if (e.dead || e.hidden || d>e.max || w.t<bird.next) continue
+      let a=bird.motion
+      const dx=(a?.x ?? e.x)-p.x, dz=(a?.z ?? e.z)-p.z
+      if (!a && (abs(dx)>range || abs(dz)>range)) continue
+      const dist=hypot(dx,dz)
+      // Let each bird register an approaching visitor at a slightly
+      // different distance. The nearest birds lift off first.
+      const closing=clamp((dx*p.vx+dz*p.vz)/(dist || 1),0,3.8)
+      const near=1-ease(min(.68*d,.64*range),range*(.8+.2*seed),dist-closing*d*.12)
+      if (!a) {
+        if (near<.04 || dist<d*.5) continue
+        a=bird.motion={x:e.x,z:e.z,ry:e.ry,fear:0}
+      }
+      a.fear+=(near-a.fear)*follow(near>a.fear ? 9+4*seed : 3.8,dt)
+      const look=turn(e.ry,atan2(-dx,-dz),ease(.02,.43,a.fear))
+      if (a.start===undefined) {
+        a.x=e.x; a.z=e.z
+        a.ry=turn(a.ry,look,follow(14,dt))
+        if (a.fear>.26+.13*seed) {
+          // One short escape, then land and watch. Even in mid-flight the
+          // original bird is the pickup, with its normal collision radius.
+          a.start=w.t
+          a.floor=e.y
+          a.bearing=atan2(dx,dz)+(seed-.5)*1.5
+          a.distance=min(.95,.045+1.53*d)*(.84+.26*seed)
+          a.height=min(.39,.035+.86*d)
+          a.fromX=a.x; a.fromZ=a.z
+        }
+      } else {
+        const t=(w.t-a.start)/(.69+.22*seed)
+        if (t<1) {
+          const travel=a.distance*ease(0,1,t), lift=4*t*(1-t)
+          const beat=.5+.5*cos(t*PI*2*(4+seed))
+          a.x=a.fromX+sin(a.bearing)*travel
+          a.z=a.fromZ+cos(a.bearing)*travel
+          a.ry=turn(a.ry,a.bearing,follow(18,dt))
+          e.onGround=false
+          e.y=a.floor+a.height*lift*(.88+.12*beat)
+          if (e.wings) e.m=e.wings[Math.round(beat*(e.wings.length-1))]
+        } else {
+          e.m=bird.folded
+          e.onGround=true
+          const x=e.x-a.x,z=e.z-a.z, back=hypot(x,z)
+          const safe=hypot(e.x-p.x,e.z-p.z)>.82*range
+          const walk=safe ? ease(1,1.42,t)*(1-ease(.07,.28,a.fear)) : 0
+          const step=min(1,walk*dt*.94/(back || 1))
+          a.x+=x*step; a.z+=z*step
+          const heading=turn(look,atan2(x,z),walk*ease(.04,.19,back))
+          a.ry=turn(a.ry,heading,follow(10,dt))
+          if (a.fear<.01 && back<.025) {
+            bird.motion=null
+            bird.next=w.t+.19
+            continue
+          }
+        }
+      }
+      if (a.start===undefined && near<.01 && a.fear<.008) {
+        bird.motion=null
+        continue
+      }
+      e.x=a.x; e.z=a.z; e.ry=a.ry
+    }
   }
 
   react(list,w,dt,range,driver) {

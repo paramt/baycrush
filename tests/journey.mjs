@@ -4,20 +4,28 @@ import assert from 'node:assert/strict'
 // The injected helper fast-forwards the simulation using only 8-way movement.
 // Vite and the production bundle don't contain any test or level shortcuts.
 const simulation = `
+import {horizon,tangent} from './round.js'
 window.eclipsed = () => world.earth?.dead && sound.afterEarth && !world.finished
+window.currentRegion = () => phase
 window.runTo = (limit,untilEarth=false) => {
   const w = world, p = w.player
-  if (limit==='overlap') limit=w.end*.775
+  // Photograph the bend before the timed crossing starts. The player
+  // can keep moving across empty ocean without having to grow again.
+  if (limit==='overlap') limit=w.end*(w.region===1?.64:.775)
   let next = 0, angle = 0
   while(!w.finished && w.t<230 && p.d<limit && (!untilEarth || !w.earth.dead)) {
     if(w.t>=next) {
       let best = Infinity
+      const surface=w.globe && horizon(w)
       for (const e of w.food) {
         if (e.dead || e.hidden || p.d<e.min || p.d>e.max || p.d<e.size) continue
-        const range = Math.hypot(e.x-p.x,e.z-p.z)
+        const range = surface ? Math.sqrt(w.globe.distanceSquared(p,e)) : Math.hypot(e.x-p.x,e.z-p.z)
         const score = e.goal ? -1 : (p.d*.28+range)/e.size
         if(score<best) {
-          angle = Math.atan2(e.z-p.z,e.x-p.x)
+          if(surface) {
+            const f=tangent(surface,e.x,e.z)
+            angle=Math.atan2(f[5],f[3]*surface.c-f[4]*surface.s)
+          } else angle = Math.atan2(e.z-p.z,e.x-p.x)
           best = score
         }
       }
@@ -31,7 +39,7 @@ window.runTo = (limit,untilEarth=false) => {
     survey(w,1/36)
     time+=1/36
   }
-  return [phase, p.d, w.count, w.t, w.finished]
+  return [phase, p.d, w.count, w.t, w.finished, w.blend??0]
 }
 `
 const errors = []
@@ -50,8 +58,8 @@ try {
     await page.waitForTimeout(320)
     await page.screenshot({path:capturePath(name)})
   }
-  for (const [stage,limit] of [['The Picnic',.62],['San Francisco',23],['Pacific Coast',26000],['World Tour',630000],['Outer Space',7400000]]) {
-    await page.waitForFunction(s=>document.querySelector('#level').innerText===s,stage,{timeout:18000})
+  for (const [stage,limit,region] of [['The Picnic',.62,0],['San Francisco',23,0],['Pacific Coast',26000,1],['World Tour',630000,2],['Outer Space',7400000,3]]) {
+    await page.waitForFunction(n=>window.currentRegion()===n,region,{timeout:18000})
     await page.waitForTimeout(600)
     console.log(stage, await page.evaluate(n=>window.runTo(n),limit))
     await snap(stage)
@@ -76,6 +84,7 @@ try {
     if(stage!=='Outer Space') {
       const next=await page.evaluate(()=>window.runTo('overlap'))
       assert(!next[4])
+      if(region>0) assert(next[5]>0 && next[5]<1)
       await snap('approach-'+next[0])
     }
     const result = await page.evaluate(()=>window.runTo(Infinity))

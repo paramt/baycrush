@@ -6,13 +6,23 @@ Baycrush uses metres for game physics. Positive X is east, negative Z is north a
 
 The picnic and the city share a coordinate system. The park is centred on Alamo Square and the Painted Ladies face west across Steiner Street. The camera turns as the park comes into view. The city uses a hand-plotted peninsula, stepped hill elevations, diagonal Market Street and a rotated SoMa street pattern. Neighborhoods, buildings and traffic are stylized. The geography is compressed and the landmarks deliberately exaggerated so that they read as voxels.
 
-The camera sees four overlapping scales of one journey. The Pacific Coast comes into view around 2 km, the globe around 140 km and space around 1,800 km. The street and coast surveys use identical player coordinates. San Francisco anchors the coastal projection on the globe. As the camera rises off the surface, the planetary centre moves left until it coincides with the orbital Earth. Both views run during each overlap. Steering, mass, velocity and in-flight bites carry through. A crossing resolves within 2.45 seconds even if growth stops. Shared landmarks retain missing pieces. Individual house and street cuts fall below the larger survey's resolution.
+The blanket, city, South Bay and Pacific Coast share one running simulation. Crossing 2.5 km in diameter keeps the same terrain, moving actors, bridges, floodwater and damage history. A regional land mask leaves the entire thickness of the San Francisco peninsula to the local street grid, so a second map cannot fill in a missing block.
+
+Starting at 56 km, the renderer samples the coast on curved columns and gradually brings out the globe's terrain and colours. Sixteen western sites share their original models, pickup sizes and destruction state across the bend. Both maps use the same steering scale as longitude lines converge. Once pickups transfer to the globe, the transition finishes within 4.5 seconds even over empty water. Fine street cuts eventually fall below the resolution of the grid. On leaving Earth, the centre of the globe swings left into the orbital view and the camera carries the last surface orientation into space.
+
+### Models and reference points
+
+The game fits each downtown site to a city block, enlarges the distant campuses so they read during the drive down the Peninsula, and compresses the distance between cities. Positions follow the relative street and shoreline layout. Some coastal cities move inland to the nearest dry voxel on the 1.5° world grid. All the buildings, terrain and vegetation are generated locally.
+
+- **San Francisco.** `src/sf-offices.js` covers 11 sites. Architectural references include the taper of [Salesforce Tower](https://www.hines.com/properties/salesforce-tower-san-francisco), the brick exterior of [888 Brannan](https://www.gensler.com/projects/888-brannan-street), the [linked Third Street buildings](https://www.shoparc.com/projects/uber-hq/) at [OpenAI's Mission Bay address](https://openai.com/policies/japan-commerce-disclosure/) and the [Uber buildings near Chase Center](https://www.dpr.com/projects/uber-mission-bay).
+- **Peninsula and South Bay.** `src/south-bay.js` places 13 sites among suburban blocks, bridges and the [South Bay salt ponds](https://www.southbayrestoration.org/sites/default/files/2024-07/sbsprp_side2.pdf#page=1). The models pick out the wooded ring of [Apple Park](https://www.apple.com/newsroom/2017/02/apple-park-opens-to-employees-in-april.html), the folded solar roofs at [Google Bay View](https://blog.google/company-news/inside-google/life-at-google/bay-view-campus-grand-opening/), the roof garden at [Meta in Menlo Park](https://about.fb.com/news/2018/09/expanding-our-home-in-menlo-park/), [NVIDIA's triangular buildings](https://www.gensler.com/projects/nvidia) and [Adobe's Founders Tower](https://www.gensler.com/projects/adobe-founders-tower).
+- **Beyond the Bay.** `src/destinations.js` builds nine western landmarks and 38 city models. The western sites include [Yosemite Valley's granite formations](https://www.nps.gov/yose/planyourvisit/formations.htm), [Emerald Bay on Lake Tahoe](https://parks.ca.gov/?page_id=1159) and [Badwater Basin](https://www.nps.gov/places/badwater-basin.htm). The globe combines city-specific landmarks with shared building types and regional street patterns.
 
 ## Exploration
 
 - Movement has no invisible fences. The player can leave the picnic, take any route through the Bay Area or keep going beyond the original orbital neighborhood.
 - src/forage.js scatters small edible objects by surface type. src/hinterland.js extends the authored bay and coast with procedurally generated land, settlements and open-water scenery. Both keep only nearby geometry active and track which objects were eaten. The outlying terrain is an approximation.
-- src/globe.js keeps one set of landmarks and regions around a continuous path. Longitude wraps at the date line. Crossing a pole reflects latitude and shifts longitude by 180 degrees. Collisions account for converging meridians. Terrain cuts use the same projection, so a second lap reveals the earlier damage.
+- src/globe.js moves along great circles and carries the camera's right and forward axes along the surface. Crossing a pole or the date line keeps the controls aligned with the screen. Collisions use chord length to account for converging meridians. Terrain cuts wrap with the grid, so a second lap reveals the earlier damage.
 - src/round.js builds spherical terrain from solid columns on a 1.5° grid with finer subdivisions near the surface. Ships, cities and mountains use local east, up and south axes. The same grid, including missing regions, turns with Earth in orbit.
 - src/planet-orbit.js streams comets, moons and asteroid belts beyond the inner orbits. Distances are compressed. Earth comes back into view when edible. After Earth, src/solar.js brings in the gas giants and a voxel Sun with a granulated surface and animated coronal loops. Only swallowing the Sun ends the game.
 
@@ -22,6 +32,7 @@ The camera sees four overlapping scales of one journey. The Pacific Coast comes 
 - Each bite adds a fraction of the object's volume to the player's mass. Diameter eases toward the cube root of the accumulated volume. Individual objects can belong to rows, blocks, neighborhoods and districts. Removing a group collects the remaining children recursively.
 - Model details and tiny props drop out of the rendering budget as the camera retreats. The simulation still absorbs tiny objects in the player's path.
 - src/terrain.js samples layered models into world-aligned chunks of 32 × 32 columns. Each bite removes a stepped volume of voxels from a column. The removed volume contributes mass once, at a rate determined by surface material. Water refills over time and contributes no mass.
+- src/tide.js tracks openings below sea level. An inlet sends a wave along connected cells, raising water to the common sea level. A low crest and foam follow the moving edge. Inland pits wait for a breach. At continental scale a flood spreads across missing land cells from the nearest sea, including across the date line.
 - The ground grid starts at 5 mm and doubles in pitch with each doubling of diameter. Before merging, four neighbouring columns converge toward the larger cell's pigment, surface height and wave phase. Cuts survive outside the nearby chunk cache. Regridding retains the deepest surviving channel and discards cuts shallower than the new voxel size.
 - src/voxel-model.js rasterizes nearby object models into solid, local voxel lattices. It combines adjacent cells of the same material for rendering. Distant details use simpler cuboids. Orbital bodies use a native shell of cubes.
 - src/fracture.js splits eligible buildings and bridges along their footprint at half the normal pickup threshold. The nearer half breaks away first. The remaining geometry has its own collision shape and share of the volume. Cars on a surviving deck follow its new length. An overlapping block cannot silently remove the rest of a split structure.
@@ -29,14 +40,14 @@ The camera sees four overlapping scales of one journey. The Pacific Coast comes 
 
 ## City response and music
 
-Dogs, pedestrians and drivers each have a notice distance, a reaction time and a gradually changing level of alarm. Size, proximity and the predicted closest approach all contribute. The original routes keep running during a reaction, so pedestrians and drivers can merge back into the crowd. The city grid guides ground units, helicopters bank across the ring and ships check the water mask as they move.
+Pigeons can notice a close approach at about 5 cm. They turn, flap away and settle, and can be swallowed in flight. Dogs, pedestrians and drivers each have a notice distance, a reaction time and a gradually changing level of alarm. Size, proximity and the predicted closest approach all contribute. The original routes keep running during a reaction, so pedestrians and drivers can merge back into the crowd. The city grid guides ground units, helicopters bank across the ring and ships check the water mask as they move.
 
 | Diameter | New response |
 | --- | --- |
 | 3.6 m | Police cruisers and officers |
 | 7 m | Police helicopter |
 | 13–18 m | National Guard transports, troops, helicopters and tanks |
-| 52 m | Jet formations |
+| 52 m | Occasional solo jet passes |
 | 165 m | Patrol ships in open water |
 | 350 m to 120 km | Occasional harmless flares, at least 5.5 seconds apart |
 

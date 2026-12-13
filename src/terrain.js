@@ -1,4 +1,5 @@
 import { circumference, nearest, globeKey } from './globe.js'
+import { Tide } from './tide.js'
 
 // Solid terrain in metres. Each column is a run of material voxels, ending at
 // a free surface. Only exposed faces need drawing. Excavations live outside
@@ -111,6 +112,12 @@ function paint(chunk,e,m,pitch,px=e.x,pz=e.z,flip=1) {
     const rgb=hex(part.color), kind=material(e.terrain,rgb)
     for (let q=front;q<back;q++) for (let t=left;t<right;t++) {
       const n = q*N+t
+      // The city already owns the full thickness of its peninsula. Never
+      // let a lower-resolution land column plug a bite through to the sea.
+      if (e.regional && chunk.city) {
+        const a=(i+t+.5)*pitch, b=(j+q+.5)*pitch
+        if (b>=-4340 && b<4079 && a< (b<1960 ? 4420:1820) && a> (b< -2040 ? -4480:-2450)) continue
+      }
       if (top<height[n]-1e-8) continue
       if (abs(u*v)>1e-7 && (abs((t-cx)*u-(q-cz)*v)>a || abs((t-cx)*v+(q-cz)*u)>b)) continue
       height[n]=top
@@ -126,6 +133,8 @@ export class Terrain {
   waves = new Map()
   dug = 0
   constructor(w) {
+    this.city=!!w.coastal
+    if (w.coastal || w.region===1 || w.tidal) this.tide=new Tide(this)
     this.sources = w.entities.filter(e=>e.terrain)
     this.globe = !!w.globe
     this.sea = w.groundY ?? 0
@@ -149,17 +158,21 @@ export class Terrain {
       if (depth && (this.cuts.get(k)?.depth ?? 0)<depth) this.cuts.set(k,{i,j,depth})
     }
     this.pitch=pitch
+    if (old.size || this.tide?.beds.size) this.tide?.rescale(ratio)
     this.waves.clear()
     this.chunks.clear()
   }
 
-  invalidate(e) {
+  invalidate(e,removed=false) {
     // A large region can intersect more than one visible meridian.
     if (this.globe) { this.chunks.clear(); return }
     const r=e.m.extent*e.scale, side=this.pitch*N
     for (const [k,chunk] of this.chunks) {
       const dx=chunk.i*this.pitch-e.x,dz=chunk.j*this.pitch-e.z
-      if (dx<=r && dz<=r && dx+side>=-r && dz+side>=-r) this.chunks.delete(k)
+      if (dx<=r && dz<=r && dx+side>=-r && dz+side>=-r) {
+        if (removed) this.tide?.cleared(k,chunk)
+        this.chunks.delete(k)
+      }
     }
   }
 
@@ -182,6 +195,7 @@ export class Terrain {
     if (this.chunks.size>=160) this.chunks.delete(this.chunks.keys().next().value)
     const pitch=this.pitch, side=pitch*N, x=(i+.5)*side, z=(j+.5)*side
     const tile = {
+      city:this.city,
       i:i*N,j:j*N,until:Infinity,
       height:new Float64Array(N*N).fill(this.sea),
       colors:new Uint32Array(N*N).fill(this.background),
@@ -213,11 +227,34 @@ export class Terrain {
 
   depth(x,z) {
     const k=this.cellKey(floor(x/this.pitch),floor(z/this.pitch))
+    const b=this.tide?.beds.get(k)
+    if(b?.fill)return b.depth*(1-b.fill)*this.pitch
     return ((this.cuts.get(k) || this.waves.get(k))?.depth ?? 0)*this.pitch
+  }
+
+  baseWater(i,j,d) {
+    const tile=this.chunk(floor(i/N),floor(j/N),d)
+    return tile.kinds[(j-tile.j)*N+i-tile.i]==='water'
+  }
+
+  // The rising camera samples the actual damaged coast onto the globe,
+  // including new inlets. One sample feeds one solid spherical column.
+  sample(x,z,d,out) {
+    const i=floor(x/this.pitch),j=floor(z/this.pitch)
+    const tile=this.chunk(floor(i/N),floor(j/N),d)
+    const slot=(j-tile.j)*N+i-tile.i,k=this.cellKey(i,j)
+    const bed=this.tide?.beds.get(k)
+    const wet=bed ? bed.fill>.06 : tile.kinds[slot]==='water'
+    const cut=wet?0:this.cuts.get(k)?.depth || 0
+    out.water=wet
+    out.rgb=wet ? this.background:cut ? strata(tile.kinds[slot],cut,hash(i,j)):tile.colors[slot]
+    out.h=wet ? 0 : (tile.height[slot]-cut*this.pitch)/d
   }
 
   kindAt(x,z,d) {
     const i=floor(x/this.pitch), j=floor(z/this.pitch)
+    const b=this.tide?.beds.get(this.cellKey(i,j))
+    if (b) return b.fill>.06?'water':'soil'
     const tile=this.chunk(floor(i/N),floor(j/N),d)
     return tile.kinds[(j-tile.j)*N+i-tile.i]
   }
@@ -236,6 +273,8 @@ export class Terrain {
   // raised curb, woven cloth or a clifftop land on the actual exposed layer.
   floorAt(x,z,d) {
     const i=floor(x/this.pitch), j=floor(z/this.pitch)
+    const b=this.tide?.beds.get(this.cellKey(i,j))
+    if (b) return this.sea-b.depth*(1-b.fill)*this.pitch
     const tile=this.chunk(floor(i/N),floor(j/N),d)
     const slot=(j-tile.j)*N+i-tile.i
     const store=tile.kinds[slot]==='water' ? this.waves:this.cuts
@@ -264,13 +303,17 @@ export class Terrain {
         tile=this.chunk(floor(i/N),floor(j/N),d)
       }
       const slot=(j-tile.j)*N+(i-tile.i)
-      const kind=tile.kinds[slot], k=this.cellKey(i,j), liquid=kind==='water'
+      const k=this.cellKey(i,j)
+      const kind=this.tide?.beds.get(k)?.fill>.06?'water':tile.kinds[slot],liquid=kind==='water'
       const store=liquid ? this.waves:this.cuts
       const cell=store.get(k)
       if (liquid && cell) cell.time=w.t+.42
       const old=cell?.depth || 0
       if (old>=target) continue
       store.set(k,{i,j,depth:target,time:w.t+.42})
+      if (!liquid && tile.height[slot]-target*pitch<this.sea) {
+        this.tide?.open(i,j,target-(tile.height[slot]-this.sea)/pitch)
+      }
       hits+=target-old
       volume+=(target-old)*strength[kind]
       if (rr<nearest) { this.kind=kind; nearest=rr }
@@ -309,9 +352,11 @@ export class Terrain {
           const height=(tile.height[n]-ground)/d
           const proj=half-((height-.32)*sa+rz*ca)*f
           if (abs(rx)>proj*aspect+margin || abs((height-.32)*ca-rz*sa)>proj+margin+.56) continue
-          const kind=tile.kinds[n], water=kind==='water', k=this.cellKey(i,j)
+          const k=this.cellKey(i,j), bed=this.tide?.beds.get(k)
+          const kind=bed ? bed.fill>.06?'water':'soil':tile.kinds[n], water=kind==='water'
           const depth=(water ? this.waves:this.cuts).get(k)?.depth || 0
-          surface(fine,i,j,s,kind,tile.colors[n],depth,w.t,rx,half)
+          const base=bed ? water?this.background:0x655548 : tile.colors[n]
+          surface(fine,i,j,s,kind,base,water?0:depth,w.t,rx,half)
           let top=height+fine.y
           // Converge a 2x2 group to its parent's grain, wave phase and
           // exposed trench depth. At the grid change they already agree.
@@ -320,12 +365,25 @@ export class Terrain {
             const source=n+(1-(col&1))+(1-(row&1))*N
             const same=tile.kinds[source]===kind
             const coarseDepth=depth && !water ? floor(depth/2):0
-            surface(coarse,a,b,2*s,kind,same?tile.colors[source]:tile.colors[n],
+            surface(coarse,a,b,2*s,kind,same && !bed?tile.colors[source]:base,
               coarseDepth,w.t,rx,half)
             top+=(coarse.y-fine.y)*merge
             fine.r+=(coarse.r-fine.r)*merge
             fine.g+=(coarse.g-fine.g)*merge
             fine.b+=(coarse.b-fine.b)*merge
+          }
+          if (bed) top=(this.sea-ground)/d-s*bed.depth*(1-bed.fill)+(water?fine.y:0)
+          if (water) {
+            // A moving bow wave and thin cap of foam, then a low wake
+            // that flattens into the common ocean surface without a seam.
+            const crest=bed ? sin(Math.PI*bed.fill) : 0
+            const wake=this.waves.get(k), age=wake ? max(0,w.t-wake.time+.42):2
+            const surge=max(0,1-age/.78)*min(1,depth*.48)
+            const froth=min(1,.62*crest+.32*surge*(1+sin(i+j*.7+age*12)))
+            top+=s*(.25*crest+surge*(.38*sin(age*10)-.16))
+            fine.r+=(.62-fine.r)*froth
+            fine.g+=(.78-fine.g)*froth
+            fine.b+=(.76-fine.b)*froth
           }
           let pigment=fine
           // Merge vertically contiguous material. Split out the surface and
@@ -336,7 +394,7 @@ export class Terrain {
           const exposed=cuts.size ? max(cuts.get(this.cellKey(i+1,j))?.depth||0,cuts.get(this.cellKey(i-1,j))?.depth||0,
             cuts.get(this.cellKey(i,j+1))?.depth||0,cuts.get(this.cellKey(i,j-1))?.depth||0)-depth:0
           let drop
-          if (col===0 || row===0 || col===N-1 || row===N-1) drop=max(.55,top+1)
+          if (bed || water || col===0 || row===0 || col===N-1 || row===N-1) drop=max(.55,top+1)
           else {
             const h=tile.height
             const edge=min(h[n-1],h[n+1],h[n-N],h[n+N])
