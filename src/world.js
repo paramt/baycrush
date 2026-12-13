@@ -1,4 +1,5 @@
 import { Terrain } from './terrain.js'
+import { fracture } from './fracture.js'
 
 // World units are metres. Keeping the simulation independent of Three makes
 // it possible to playtest the entire scale curve without a browser or a GPU.
@@ -86,6 +87,21 @@ export class World {
       list.length=n
     }
   }
+  eat(e) {
+    const group=e.children ? [] : null
+    remove(e,group)
+    if (this.terrain) {
+      if (group) {
+        for (const part of group) if (part.terrain) this.terrain.invalidate(part)
+      } else if (e.terrain) this.terrain.invalidate(e)
+    }
+    this.mass+=.65*e.gain*e.size**3
+    this.count++
+    if (e===this.earth) this.eclipse=this.t
+    this.response?.eaten(this,e)
+    this.onEat?.(e,group)
+    if (e.goal) this.finished=true
+  }
   step(dx,dz,dt) {
     if (this.finished) return
     const p = this.player
@@ -103,27 +119,26 @@ export class World {
     if (this.terrain) this.terrain.step(this, Math.hypot(p.x-fromX,p.z-fromZ))
     this.explore?.step(this,dt)
     this.response?.step(this,dt)
-    for (const e of this.food) {
-      if (e.dead || e.hidden || d < e.min || e.size > d) continue
+    if (this.started) for (const e of this.food) {
+      if (e.dead || e.hidden || d < e.min) continue
+      if (e.fracture) {
+        const bite=fracture(this,e)
+        if (bite) this.eat(bite)
+        continue
+      }
+      if (e.size>d) continue
       const x = e.x-p.x, z = e.z-p.z
-      const r2 = x*x+z*z
-      if (this.started && r2 <= (d*.5 + e.radius)**2) {
-        // Keep the components that are still present for the suction effect.
-        const group = e.children ? [] : null
-        remove(e,group)
-        if (this.terrain) {
-          if (group) {
-            for (const part of group) if (part.terrain) this.terrain.invalidate(part)
-          } else if (e.terrain) this.terrain.invalidate(e)
-        }
-        this.mass += .65*e.gain*(e.size**3)
-        this.count++
-        this.response?.eaten(this,e)
-        this.onEat?.(e,group)
-        if (e.goal) { this.finished = true; break }
+      const r2 = this.globe ? this.globe.distanceSquared(p,e) : x*x+z*z
+      if (r2 <= (d*.5 + e.radius)**2) {
+        this.eat(e)
+        if (this.finished) break
       }
     }
-    p.d += (Math.cbrt(this.mass) - d) * (1 - Math.exp(-10*dt))
+    // Mass is conserved even when an entire block disappears at once.
+    // Cap logarithmic zoom speed so the camera travels through every scale.
+    const gain=(Math.cbrt(this.mass)-d)*(1-Math.exp(-6.4*dt))
+    const zoom=!this.goal && d>=this.end*.68 ? .47 : .78
+    p.d+=Math.min(gain,d*Math.expm1(zoom*dt))
     if (this.heading) this.yaw = this.heading(p.d)
     if (!this.goal && p.d >= this.end) this.finished = true
   }

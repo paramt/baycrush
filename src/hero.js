@@ -52,6 +52,8 @@ export class Hero {
       this.eyes.push(piece(b,0xfffce9,s*.127,.035,.32,.078,.178,.02))
       halo(b,glow,0xfdf1cd,.29,.4).position.set(s*.127,.035,.342)
     }
+    this.mouth=piece(b,0x060c14,0,-.134,.321,.15,.055,.019)
+    this.lip=piece(b,0xc38045,0,-.159,.335,.073,.018,.012)
     // A tilted, stepped belt of glowing solids around the gravity well.
     const ringCells = new Map()
     for (let i=0;i<512;i++) {
@@ -82,7 +84,7 @@ export class Hero {
     this.shade.rotation.x = -Math.PI/2
     this.group.add(this.shade)
   }
-  animate(p,t,pop,angle,win,pulse=0) {
+  animate(p,t,pop,angle,win,pulse=0,inhale=0,recoil=0) {
     const hover = .45 + .037*Math.sin(t*3.5)
     this.shade.visible = angle < 1
     this.shade.position.y = .015
@@ -91,15 +93,20 @@ export class Hero {
     this.flare.position.y = hover-.022
     this.body.rotation.set(.35-angle+.027*p.vz, .29 + .095*p.vx + Math.sin(t*1.9)*.08,
       .09-.044*p.vx+.045*Math.sin(2.6*t))
-    for (const eye of this.eyes) eye.scale.y = .178 * (Math.cos(t*1.86)>.992 && t>.2 ? .14:1)
+    for (const eye of this.eyes) eye.scale.y = .178 * (Math.cos(t*1.86)>.992 && t>.2 ? .14:1-.72*pop)
+    this.mouth.visible=this.lip.visible=inhale>.035
+    this.mouth.scale.set(.06+.146*inhale,.018+.131*inhale,.02)
+    this.lip.position.y=-.134-this.mouth.scale.y*.42
+    this.lip.scale.x=this.mouth.scale.x*.55
     this.orbit.rotation.set(.45-angle+Math.sin(t*1.7)*.073,0,.18+Math.cos(t*2)*.1,'ZXY')
     for (let i=0;i<this.rocks.length;i++) {
       const a = i*2.4+t*(1.5+(i%3)*.48), r = .6+.06*Math.sin(i*2+t*3)
       this.rocks[i].position.set(Math.cos(a)*r, .06*Math.sin(t*4.5+i*6.9), Math.sin(a)*r)
       this.rocks[i].rotation.set(t,0,t*2+i)
     }
-    this.orbit.scale.setScalar(1+pop*.15+win*.72+.14*pulse)
-    this.body.scale.set(1+pop*.09+win*.68,1-pop*.07+win*.68,1+pop*.09+win*.68)
-    this.flare.material.opacity = .22+pop*.21+win*.18+.24*pulse
+    this.orbit.scale.setScalar(1-.12*inhale+pop*.32+win*.72+.14*pulse)
+    const stretch=.09*inhale-.18*pop+.075*recoil
+    this.body.scale.set(1-stretch+win*.68,1+stretch+win*.68,1-stretch+win*.68)
+    this.flare.material.opacity = .22+pop*.49+win*.18+.24*pulse
   }
 }

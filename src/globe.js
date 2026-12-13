@@ -8,6 +8,7 @@
 export const circumference=.005*2**25*168
 export const degree=circumference/360
 const half=circumference*.5
+const toRadians=Math.PI/half
 export function nearest(value,centre) {
   return value+circumference*Math.round((centre-value)/circumference)
 }
@@ -23,11 +24,27 @@ export function globeKey(i,j,span) {
 }
 
 export class Globe {
+  // Longitudes converge near a pole. Use chord length on the sphere so
+  // a ship touching the ring there can be eaten across several meridians.
+  distanceSquared(p,e) {
+    const dz=(e.z-p.z)*toRadians*.5, dx=(e.x-p.x)*toRadians*.5
+    return Math.max(0,Math.sin(dz)**2+Math.cos(p.z*toRadians)*Math.cos(e.z*toRadians)*Math.sin(dx)**2)
+      *4/(toRadians*toRadians)
+  }
   constructor(w) {
     // Every landmark owns one collision and pickup state. Moving ships
     // added later by the local traffic system already use unwrapped space.
     this.sites=w.entities.slice()
-    for (const e of this.sites) e.geo={x:e.x,z:e.z,ry:e.ry}
+    this.grid=new Array(240*120)
+    for (const e of this.sites) {
+      e.geo={x:e.x,z:e.z,ry:e.ry}
+      if (!e.terrain) continue
+      for (const part of e.m.parts) {
+        const x=Math.floor(120+(e.x+part.x)/(degree*1.5))
+        const z=Math.floor(60+(e.z+part.z)/(degree*1.5))
+        this.grid[x+240*z]={owner:e,rgb:part.color,reef:part.y+part.b*.5<0}
+      }
+    }
   }
   step(w) {
     const p=w.player

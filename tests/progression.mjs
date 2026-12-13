@@ -46,5 +46,9 @@ for (const [build,d,end,label] of stages) {
   console.log(label, w.t.toFixed(1)+'s', w.count+' eaten', p.d.toPrecision(4)+'m', eaten.slice(-4).join(', '))
   assert(w.finished,label+' did not finish')
   assert(w.goal ? w.goal.dead : p.d>=end)
+  if (w.goal) {
+    assert(eaten.includes('Earth') && eaten.indexOf('Earth')<eaten.length-1)
+    assert.equal(eaten.at(-1),'Sun')
+  }
   assert.equal(w.count,eaten.length)
 }

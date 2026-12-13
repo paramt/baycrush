@@ -56,6 +56,39 @@ function strata(kind,k,noise) {
   return 0x563c30
 }
 
+const fine={},coarse={}
+function surface(out,i,j,s,kind,base,depth,time,rx,half) {
+  const water=kind==='water'
+  const bits=hash(i,j), noise=(bits&255)/255-.5
+  let top=-s*depth, rgb=base, shade=1
+  if (depth) {
+    rgb=strata(kind,depth,bits)
+    shade=(.96+noise*.28)/(1+.16*depth)
+  } else if (water) {
+    const wave=sin(i*.33+j*.71+time*1.6)+sin(j*1.73-i*.13-time*1.4)
+    top+=s*(wave>1.2?.075:wave<-.8?-.09:0)
+    const light=max(0,1-abs(rx+half*.55)/(half*.75))
+    const glint=max(0,wave-1.47)*(.65+light)*((bits&7)<4?1:.17)
+    shade=.92+.081*wave+noise*.10+.085*light+glint
+    if (glint>.39) rgb=0xb0b5a8
+    else if (wave>1.78) rgb=0x81a9ac
+  } else if (kind==='cloth') {
+    const warp=((i^j)&1)
+    top+=s*(warp?.022:-.055)
+    shade=.96+noise*.13+warp*.065
+  } else if (kind==='grass') {
+    top+=s*((bits>>9 & 3)-2)*.063
+    shade=.97+noise*.18+((hash(i>>2,j>>2)&3)-1.5)*.032
+  } else {
+    const rough=kind==='sand'?.085:.038
+    top-=s*rough*(bits>>11 & 3)
+    shade=1+noise*.137
+  }
+  out.y=top
+  const c=tint(rgb,shade)
+  out.r=c.r; out.g=c.g; out.b=c.b
+}
+
 // Only terrain tiles are rasterized. Moving and freestanding objects have
 // their own, much finer, local lattices. Use world space for roads and paths
 // so adjacent patches always share a voxel edge, even at arbitrary rotations.
@@ -253,6 +286,8 @@ export class Terrain {
   draw(v,w,ground,span,aspect,angle,dist) {
     const p=w.player, d=p.d
     this.rescale(d)
+    const u=min(1,max(0,(d/this.pitch-10)/6))
+    const merge=u*u*(3-2*u)
     const s=this.pitch/d, cx=p.x/this.pitch-.5, cz=p.z/this.pitch-.5
     const c=cos(w.yaw), sn=sin(w.yaw), sa=sin(angle), ca=cos(angle)
     const f=span*.5/dist, half=span*.5, margin=s*1.3
@@ -276,31 +311,23 @@ export class Terrain {
           if (abs(rx)>proj*aspect+margin || abs((height-.32)*ca-rz*sa)>proj+margin+.56) continue
           const kind=tile.kinds[n], water=kind==='water', k=this.cellKey(i,j)
           const depth=(water ? this.waves:this.cuts).get(k)?.depth || 0
-          const bits=hash(i,j), noise=(bits&255)/255-.5
-          let top=height-s*depth, rgb=tile.colors[n], shade=1
-          if (depth) {
-            rgb=strata(kind,depth,bits)
-            shade=(.96+noise*.28)/(1+.16*depth)
-          } else if (water) {
-            const wave=sin(i*.33+j*.71+w.t*1.6)+sin(j*1.73-i*.13-w.t*1.4)
-            top+=s*(wave>1.2?.075:wave<-.8?-.09:0)
-            const light=max(0,1-abs(rx+half*.55)/(half*.75))
-            const glint=max(0,wave-1.47)*(.65+light)*((bits&7)<4?1:.17)
-            shade=.92+.081*wave+noise*.10+.085*light+glint
-            if (glint>.39) rgb=0xb0b5a8
-            else if (wave>1.78) rgb=0x81a9ac
-          } else if (kind==='cloth') {
-            const warp=((i^j)&1)
-            top+=s*(warp?.022:-.055)
-            shade=.96+noise*.13+warp*.065
-          } else if (kind==='grass') {
-            top+=s*((bits>>9 & 3)-2)*.063
-            shade=.97+noise*.18+((hash(i>>2,j>>2)&3)-1.5)*.032
-          } else {
-            const rough=kind==='sand'?.085:.038
-            top-=s*rough*(bits>>11 & 3)
-            shade=1+noise*.137
+          surface(fine,i,j,s,kind,tile.colors[n],depth,w.t,rx,half)
+          let top=height+fine.y
+          // Converge a 2x2 group to its parent's grain, wave phase and
+          // exposed trench depth. At the grid change they already agree.
+          if (merge>0) {
+            const a=floor(i/2), b=floor(j/2)
+            const source=n+(1-(col&1))+(1-(row&1))*N
+            const same=tile.kinds[source]===kind
+            const coarseDepth=depth && !water ? floor(depth/2):0
+            surface(coarse,a,b,2*s,kind,same?tile.colors[source]:tile.colors[n],
+              coarseDepth,w.t,rx,half)
+            top+=(coarse.y-fine.y)*merge
+            fine.r+=(coarse.r-fine.r)*merge
+            fine.g+=(coarse.g-fine.g)*merge
+            fine.b+=(coarse.b-fine.b)*merge
           }
+          let pigment=fine
           // Merge vertically contiguous material. Split out the surface and
           // subsoil where a cut exposes the side of the stack.
           // Skip buried faces. Keep full walls at chunk boundaries so a
@@ -319,13 +346,12 @@ export class Terrain {
           }
           if (exposed>1 && !water) {
             const lip=kind==='cloth' && !depth ? .26*s:s
-            v.cube(x,top-.5*lip,z,s,lip,s,tint(rgb,shade))
+            v.cube(x,top-.5*lip,z,s,lip,s,pigment)
             top-=lip
             drop-=lip
-            rgb=strata(kind,depth+1,bits)
-            shade=.76+noise*.2
+            pigment=tint(strata(kind,depth+1,hash(i,j)),.74)
           }
-          v.cube(x,top-.5*drop,z,s,drop,s,tint(rgb,shade))
+          v.cube(x,top-.5*drop,z,s,drop,s,pigment)
         }
       }
     }

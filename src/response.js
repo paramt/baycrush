@@ -14,8 +14,7 @@ const specs = {
   tank:       {name:'Tank',               size:8.2,  speed:21, heavy:true},
   heli:       {name:'Guard Helicopter',   size:12.3, speed:65, rotor:true},
   jet:        {name:'Jet',                size:16,   speed:0, wing:true},
-  ship:       {name:'Patrol Ship',        size:42,   speed:0, heavy:true},
-  orbiter:    {name:'Orbital Interceptor',size:24,   speed:0, wing:true}
+  ship:       {name:'Patrol Ship',        size:42,   speed:0, heavy:true}
 }
 
 // The streets use the same 92 x 74 m grid as the city. The open ground of
@@ -42,11 +41,13 @@ export class Response {
   level=0
   chatter=null
   lastSmoke=-1
-  lastVolley=-1
+  nextPulse=null
   constructor(w,region) {
     this.region=region
     this.random=randomFrom(78931+region*733)
-    this.models=responders(w)
+    // Keep the same silent audio interface after leaving Earth, without
+    // constructing any responders or scheduling radio messages in space.
+    this.models=region<3 ? responders(w) : {}
     if (region===0) this.crowd=new Panic(w)
   }
 
@@ -57,13 +58,13 @@ export class Response {
   escalate(w) {
     const d=w.player.d, previous=this.level
     // Dispatch follows diameter independently of the path taken.
-    const level=d>=2200000 ? 9 : d>=175000 ? 8 : d>=2500 ? 7 : d>=180 ? 6 :
+    const level=d>=175000 ? 8 : d>=2500 ? 7 : d>=180 ? 6 :
       d>=52 ? 5 : d>=13 ? 4 : d>=7 ? 3 : d>=3.6 ? 2 : d>=.58 ? 1 : 0
     if (level===previous) return
     this.level=level
     if (level===2) {
       this.radio(w,'SFPD',hypot(w.player.x,w.player.z)<55 ?
-        'All units, we have a situation at Alamo Square.' : 'All units, we have a situation.')
+        'Dispatch, something’s moving through Alamo Square.' : 'Dispatch, we’re checking out a strange sighting.')
       w.onEvent?.('dispatch')
     } else if (level===3) {
       this.radio(w,'Air unit','We have eyes on it. It’s still growing.')
@@ -82,15 +83,13 @@ export class Response {
       w.onEvent?.('guard')
     } else if (level===8) {
       this.radio(w,'Emergency broadcast','We can see it from orbit.')
-    } else if (level===9) {
-      this.radio(w,'Orbital command','Earth is going dark.')
-      w.onEvent?.('air')
     }
   }
 
   // Pool the edible entities. A recalled unit is hidden until its next
   // dispatch, and a swallowed one stays dead through the whole bite.
   deploy(w,kind,x,z,heading,scale=1) {
+    if (!specs[kind] || !this.models[kind]) return null
     let e=this.units.find(u=>u.hidden)
     const spec=specs[kind], kit=this.models[kind], size=spec.size*scale
     if (!e) {
@@ -106,7 +105,6 @@ export class Response {
       hidden:false,dead:false,onGround:!air && kind!=='ship',
       born:w.t, phase:this.random()*TAU, spin:this.random()<.5?1:-1,
       vx:0,vz:0,speed:0,unloaded:false,
-      nextShot:w.t+.25+.39*this.random(), burst:0,
       lastTrail:-1,trail:[]
     })
     return e
@@ -114,7 +112,6 @@ export class Response {
 
   altitude(w,kind,x,z,scale) {
     const {d}=w.player
-    if (kind==='orbiter') return .48*d
     const y=w.height(x,z)
     if (this.region!==0) return y+.82*d
     // In the built-up area, clear the roofs and canopies before descending.
@@ -243,22 +240,24 @@ export class Response {
   }
 
   formation(w) {
-    const p=w.player, space=this.region===3, d=p.d
+    const p=w.player, d=p.d
     const [x,z,a]=this.entry(w,(this.random()-.5)*2.65,5.95)
-    // Three ships in a loose chevron, each a separate pickup.
+    // A flyby begins as a single aircraft. Pairs and loose chevrons pass
+    // over the city later, then thin out as continents come into view.
     const course=atan2(p.x+p.vx*d*.41-x,p.z+p.vz*d*.41-z)
-    const speed=d*(space?3.8:5.46)
-    const scale=space ? .014*d : max(1,d*(.019+this.random()*.007))
-    for (const i of [0,1,-1]) {
+    const speed=d*4.85
+    const scale=max(1,d*(.019+this.random()*.007))
+    const group=this.region===2 || d<115 ? [0] : this.random()<.55 ? [0,1] : [0,1,-1]
+    for (const i of group) {
       const dx=(i*cos(course)*.77+abs(i)*sin(a)*.64)*d
       const dz=(-i*sin(course)*.77+abs(i)*cos(a)*.64)*d
-      const e=this.deploy(w,space?'orbiter':'jet',x+dx,z+dz,course,scale)
+      const e=this.deploy(w,'jet',x+dx,z+dz,course,scale)
       if (!e) break
       e.vx=sin(course)*speed
       e.vz=cos(course)*speed
       e.y+=.15*d*i
     }
-    w.onEvent?.('air',.58)
+    w.onEvent?.('air',this.region===2 ? .2 : .47)
   }
 
   ship(w) {
@@ -294,51 +293,39 @@ export class Response {
     // the next group from arriving at the new scale.
     for (const e of this.units) if (!e.hidden && !e.dead && e.size>d*.07 && hypot(e.x-p.x,e.z-p.z)<6*d)
       counts[e.kind]=(counts[e.kind]||0)+1
-    const due=(kind,limit,interval)=>{
-      if ((counts[kind]||0)>=limit || (this.deadlines[kind]||0)>w.t) return false
-      this.deadlines[kind]=w.t+interval*(.8+.4*this.random())
+    // Stagger arrivals after the radio call. Crossing a size threshold
+    // opens a dispatch window rather than materializing an entire fleet.
+    const due=(kind,limit,interval,delay)=>{
+      if (this.deadlines[kind]===undefined) this.deadlines[kind]=w.t+delay
+      if ((counts[kind]||0)>=limit || this.deadlines[kind]>w.t) return false
+      this.deadlines[kind]=w.t+interval*(.87+.32*this.random())
       return true
     }
     if (this.region===0) {
       const side=this.random()<.5?1:-1
-      if (d<25 && due('patrol',3,1.47)) {
-        this.groundTeam(w,'patrol',side*.47)
-        if (!counts.patrol) this.groundTeam(w,'patrol',-side*1.03)
-      }
-      if (d<14 && due('officer',5,1.08)) this.groundTeam(w,'officer',-side*.26)
-      if (d>=7 && d<40 && due('policeHeli',1,2.4)) this.helicopter(w,'policeHeli')
-      if (d>=13 && d<65 && due('truck',2,1.27)) this.groundTeam(w,'truck',side*.14)
-      if (d>=13 && d<47 && due('guard',5,.92)) this.groundTeam(w,'guard',-side*.68)
-      if (d>=18 && d<128 && due('tank',4,.85)) {
-        this.groundTeam(w,'tank',side*.26)
-        if (!counts.tank) this.groundTeam(w,'tank',-side*.57)
-      }
-      if (d>=14 && d<390 && due('heli',d<32?1:2,1.72)) this.helicopter(w,'heli')
+      if (d<25 && due('patrol',2,2.45,.39)) this.groundTeam(w,'patrol',side*.47)
+      if (d<14 && due('officer',4,2.14,.78)) this.groundTeam(w,'officer',-side*.26)
+      if (d>=7 && d<40 && due('policeHeli',1,4.3,1.11)) this.helicopter(w,'policeHeli')
+      if (d>=13 && d<65 && due('truck',2,2.7,.62)) this.groundTeam(w,'truck',side*.14)
+      if (d>=13 && d<47 && due('guard',4,1.62,1.02)) this.groundTeam(w,'guard',-side*.68)
+      if (d>=18 && d<128 && due('tank',2,2.58,1.42)) this.groundTeam(w,'tank',side*.26)
+      if (d>=14 && d<390 && due('heli',d<32?1:2,3.24,1.36)) this.helicopter(w,'heli')
     }
-    if (d>=52 && due(this.region===3?'orbiter':'jet',6,this.region===3?2.12:d<180?1.91:1.53))
-      this.formation(w)
-    if (d>=165 && this.region!==3 && due('ship',4,.75)) this.ship(w)
+    if (d>=52 && due('jet',this.region===2?1:3,this.region===2?6.5:3.75,.83)) this.formation(w)
+    if (d>=165 && due('ship',this.region===2?1:2,this.region===2?5.8:2.8,.48)) this.ship(w)
   }
 
-  launch(w,e,range) {
-    if (e.spec.unload || e.nextShot>w.t || range<.68 || range>(e.spec.wing?4.7:3.6)) return
-    if (this.shots.length>=18 || w.t-this.lastVolley<.055) return
-    const p=w.player
-    // Non-damaging arcade effects. A shot terminates in the ring and never
-    // participates in collision resolution, steering or growth.
-    const heavy=!!e.spec.heavy
-    const h=e.m.top*e.scale, offset=e.size*(e.spec.foot?.19:.37)
-    const x=e.x+sin(e.ry)*offset, z=e.z+cos(e.ry)*offset
-    const y=e.y+h*(e.spec.rotor?.35:.68)
-    const energy=heavy?1:e.spec.foot?.42:.68
-    this.shots.push({x,y,z,d:p.d,energy,blue:e.kind==='orbiter',heavy,
-      duration:.13+range*(heavy?.108:.068),start:w.t,curve:(this.random()-.5)*.55})
-    if (e.spec.rotor || e.spec.wing) {
-      e.burst=(e.burst+1)%3
-      e.nextShot=w.t+(e.burst?.123:1.14)
-    } else e.nextShot=w.t+(heavy?1.3:.85)+this.random()*.59
-    this.lastVolley=w.t
-    w.onEvent?.(heavy?'heavy':'light',energy*(1.08-.12*range))
+  signal(w,e,range) {
+    // A rare arcade spark arcs into the ring once the city is below us.
+    // Only its arrival makes a sound. It never affects motion or mass.
+    const d=w.player.d
+    if (this.region>1 || d<350 || d>=120000 || (!e.spec.wing && e.kind!=='ship')) return
+    if (this.nextPulse===null) this.nextPulse=w.t+2.6
+    if (w.t<this.nextPulse || range<1.12 || range>3.6 || this.shots.length) return
+    const x=e.x, y=e.y+e.m.top*e.scale*.6, z=e.z
+    this.shots.push({x,y,z,energy:.52,duration:.43+.075*range,
+      start:w.t,curve:(this.random()<.5 ? 1:-1)*(.34+this.random()*.35)})
+    this.nextPulse=w.t+5.5+this.random()*2.8
   }
 
   updateShots(w,dt) {
@@ -350,7 +337,7 @@ export class Response {
       this.shots.splice(i,1)
       this.pulse=min(1,this.pulse+.68*s.energy)
       const a=atan2(s.x-w.player.x,s.z-w.player.z)
-      this.sparks.push({a,energy:s.energy,start:w.t,blue:s.blue})
+      this.sparks.push({a,energy:s.energy,start:w.t})
       w.onEvent?.('absorb',s.energy)
     }
     while (this.sparks.length && w.t-this.sparks[0].start>.34) this.sparks.shift()
@@ -358,6 +345,7 @@ export class Response {
   }
 
   eaten(w,e) {
+    if (this.region>=3) return
     const d=w.player.d
     if (e.kind && e.spec && e.size>.1*d) {
       this.shake=max(this.shake,min(.75,e.size/d))
@@ -377,7 +365,7 @@ export class Response {
   }
 
   step(w,dt) {
-    if (!w.started || dt<=0) return
+    if (!w.started || dt<=0 || this.region>=3) return
     this.crowd?.step(w,dt)
     this.escalate(w)
     if (this.level<2) return
@@ -401,11 +389,12 @@ export class Response {
       else this.ground(w,e,dt,distance,age)
       if (e.hidden) continue
       const range=distance/d
-      const weight=clamp(1-range/5.5,0,1)*min(1,4*e.size/d)
+      const near=clamp(1-range/5.5,0,1)
+      const weight=near*near*(3-2*near)*min(1,4*e.size/d,age*2.4)
       if (e.kit.flashA) mix.sirens=max(mix.sirens,weight)
       if (e.spec.rotor) mix.rotors=max(mix.rotors,weight)
       if (e.spec.wing || e.spec.heavy) mix.engines=max(mix.engines,weight)
-      if (e.size>d*.044) this.launch(w,e,range)
+      if (e.size>d*.044) this.signal(w,e,range)
       if (!e.spec.foot && w.t-e.lastTrail>.036) {
         e.lastTrail=w.t
         e.trail.push({x:e.x,y:e.y,z:e.z,t:w.t,ry:e.ry})

@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { Atmosphere, drawGlobe, horizon, fromOrbit, tangent } from './round.js'
+import { ingest, digest, corona } from './consume.js'
 import { Light, blockMaterial } from './light.js'
 import { Debris } from './debris.js'
 import { ResponseFX } from './response-fx.js'
@@ -27,6 +29,8 @@ class Voxels {
   }
   reset() {
     this.n = 0
+    this.frame=null
+    this.glow=0
     this.a = this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage).array
     this.c = this.mesh.instanceColor.setUsage(T.DynamicDrawUsage).array
     this.pitches = this.mesh.geometry.attributes.pitch.setUsage(T.DynamicDrawUsage).array
@@ -53,9 +57,21 @@ class Voxels {
     m[o]=w*cos; m[o+2]=-w*sin; m[o+5]=h
     m[o+8]=l*sin; m[o+10]=l*cos
     m[o+12]=x; m[o+13]=y; m[o+14]=z; m[o+15]=1
+    const f=this.frame
+    if (f) {
+      // Apply a local east/up/south tangent frame to the model, including
+      // its normals and all three axes of each individual cuboid.
+      for (let j=0;j<3;j++) {
+        const a=f[j], b=f[3+j], c=f[6+j]
+        m[o+j]=w*(a*cos-c*sin)
+        m[o+4+j]=h*b
+        m[o+8+j]=l*(a*sin+c*cos)
+        m[o+12+j]=a*x+b*y+c*z+f[9+j]
+      }
+    } else m[o+1]=m[o+4]=m[o+6]=m[o+9]=0
     const i = this.n*3
     this.c[i]=color.r; this.c[i+1]=color.g; this.c[i+2]=color.b
-    this.pitches[this.n]=pitch
+    this.pitches[this.n]=this.glow ? -this.glow : pitch
     this.n++
   }
   model(m,x,y,z,s,angle,breakup=0) {
@@ -97,23 +113,44 @@ class Voxels {
 
 function firmament() {
   const coords = [], tint = [], rng = randomFrom(206)
-  for (let i=0;i<2000;i++) {
+  for (let i=0;i<1040;i++) {
     coords.push(100*rng()-50,0,72*rng()-36)
-    const light = rng()**2*.9+.1
+    const light = rng()**5*.79+.045
     tint.push(.7*light,.85*light,light)
   }
   const geo = new T.BufferGeometry()
   const pos=new T.Float32BufferAttribute(coords,3).setUsage(T.DynamicDrawUsage)
   geo.setAttribute('position',pos)
   geo.setAttribute('color', new T.Float32BufferAttribute(tint,3))
-  const stars=new T.Points(geo,new T.PointsMaterial({size:2.5,vertexColors:true,sizeAttenuation:false}))
+  // The sky covers the viewport even when the camera is grazing the
+  // surface. Keep it behind every solid and the atmospheric scattering.
+  const stars=new T.Points(geo,new T.ShaderMaterial({
+    transparent:true,depthWrite:false,vertexColors:true,
+    uniforms:{power:{value:1}},
+    vertexShader:`
+      varying vec3 tint;
+      void main() {
+        tint=color;
+        gl_Position=vec4(position.x/50.,position.z/36.,.99999,1.);
+        gl_PointSize=1.2+color.b*1.8;
+      }`,
+    fragmentShader:`
+      uniform float power;
+      varying vec3 tint;
+      void main(){
+        vec2 p=gl_PointCoord-.5;
+        gl_FragColor=vec4(tint,power*(1.-smoothstep(.02,.30,dot(p,p))));
+        #include <colorspace_fragment>
+      }`
+  }))
+  stars.renderOrder=-1
   stars.frustumCulled=false
   stars.scroll=(x,z)=>{
     // Wrap individual stars far beyond the viewport, not the camera.
     for (let i=0;i<coords.length;i+=3) {
-      const u=coords[i]-x/8000000,v=coords[i+2]-z/8000000
+      const u=coords[i]-x,v=coords[i+2]+z
       pos.array[i]=u-100*Math.round(u/100)
-      pos.array[i+2]=v-72*Math.round(v/72)-8
+      pos.array[i+2]=v-72*Math.round(v/72)
     }
     pos.needsUpdate=true
   }
@@ -135,11 +172,12 @@ export class View {
   camera = new T.PerspectiveCamera(33,1,.32,60)
   swallow = []
   sparks = []
-  // Stagger bursts, keeping them in screen space around the final character.
-  fireworks = Array.from({length:9}, (_,i)=>({
-    x: (i%2?1:-1)*(.2+Math.random()*.23), y:.36-.73*Math.random(),
-    offset: i*.38, color:rgb([0xffbc26,0x48eaff,0xff68a2,0x8d6aff][i%4])
-  }))
+  hits = []
+  air = new Atmosphere()
+  haze = new T.Fog(0xb8bfba,12,22)
+  blue = new T.Color(0x010307)
+  black = new T.Color(0x000000)
+  night = new T.Color()
   hero = new Hero()
   stars = firmament()
   debris = new Debris()
@@ -159,8 +197,7 @@ export class View {
     sun.shadow.bias = -.00022
     sun.shadow.normalBias = .006
     this.sky = new T.HemisphereLight(0xc6dafa,0xe9c19a,1.64)
-    this.stars.position.y = -17
-    this.scene.add(this.sky,sun,this.stars)
+    this.scene.add(this.sky,sun,this.stars,this.air)
     this.foreground.add(this.hero.group)
     this.vox = new Voxels(this.scene)
     this.resize()
@@ -179,153 +216,146 @@ export class View {
     Object.assign(this.sun.shadow.camera,{left:-r,right:r,top:r,bottom:-r,near:1,far:54})
     this.sun.shadow.camera.updateProjectionMatrix()
   }
-  enter(w) {
-    this.swallow.length = this.sparks.length = 0
+  enter(w,continuing=false) {
+    if (!continuing) {
+      this.swallow.length=this.sparks.length=this.hits.length=0
+      this.pop=this.speed=this.recoil=this.inhale=0
+      this.starX=this.starZ=0
+    }
     this.debris.reset()
-    w.onDig = this.debris.burst.bind(this.debris)
-    this.pop = this.speed = 0
-    this.space = w.ground === null
-    this.vox.mesh.rotation.y = w.yaw
+    w.onDig=this.debris.burst.bind(this.debris)
     this.hero.group.position.set(0,0,0)
-    this.ground = cameraFloor(w)
-    this.scene.fog = w.heading ? new T.Fog(0xb8bfba, 12, 22) : null
-    this.stars.visible = this.space
-    this.sun.intensity = this.space ? 3.18 : 2.84
-    this.sky.intensity = this.space ? 1.48 : 1.60
-    this.renderer.setClearColor(this.space ? 0 : rgb(w.ground),this.space ? 0:1)
+    this.ground=cameraFloor(w)
   }
-  eat(e,w,group) {
-    const p = w.player
-    this.debris.eat(e,group,w)
-    const m = e.m
-    // Large structures tumble in as several fragments. Keep a hard cap
-    // so a dense district never obscures the next screenful of buildings.
-    for (const piece of group || [e]) {
-      if (!piece.goal && this.swallow.length>=110) break
-      if (piece.terrain || piece.hidden || p.d>piece.max || p.d<piece.min) continue
-      let model = piece.m
-      while (model.far && p.d>=model.farAt) model = model.far
-      if (!model.parts.length || model.extent*piece.scale<.008*p.d) continue
-      const duration = piece.goal ? 1.24 : group ? .32 + Math.random()*.18 : .32+.13*Math.min(1,piece.size/p.d)
-      this.swallow.push({
-        m:voxelModel(model,model.extent*piece.scale*innerHeight/(p.d*3.4)), x:piece.x, z:piece.z, y:piece.y, scale:piece.scale, ry:piece.ry,
-        age:0, duration, goal:piece.goal
-      })
-      if (piece.kit?.rotor) this.swallow.push({
-        m:piece.kit.rotor,x:piece.x,z:piece.z,y:piece.y,scale:piece.scale,
-        ry:w.t*(this.motion?23:6)+piece.phase,age:0,duration
-      })
-    }
-    const ratio = e.size/p.d
-    this.pop = Math.min(1,this.pop+ratio*.84)
-    const count = e.goal ? 100 : ratio*3
-    for (let i=0;i<count && this.sparks.length<200;i++) {
-      const a = Math.random()*Math.PI*2
-      const r = .5+Math.random()*(e.goal?2:.53)
-      const color = m.parts[i%m.parts.length]?.color ?? 0xffbf25
-      this.sparks.push({age:0, x:p.x, z:p.z, vx:r*Math.cos(a),vz:r*Math.sin(a),
-        vy:.2+Math.random()*1.2,size:.022+.048*Math.random(),color:rgb(i%3 ? color:0xb5d8da)})
-    }
-  }
+  eat(e,w,group) { ingest(this,e,w,group) }
+
   render(w,dt,transition=0) {
-    const p = w.player, d = p.d
+    const p=w.player, d=p.d
     const rise=cameraFloor(w)-this.ground
-    this.ground += rise*(Math.abs(rise)>d ? 1:1-Math.exp(-dt*9))
-    const ground = this.ground, cY = Math.cos(w.yaw), sY = Math.sin(w.yaw)
-    this.vox.mesh.rotation.y = w.yaw
-    const camera = this.camera
-    const chase = 1-Math.exp(-5*dt)
-    this.speed += (Math.hypot(p.vx,p.vz)/3.8-this.speed)*chase
-    this.clock += dt
-    this.pop *= Math.exp(-dt*7.5)
-    const win = this.space ? T.MathUtils.smoothstep(transition,.33,1) : 0
-    let span = this.space ? 5.45 : 6.65
-    if (this.motion) span *= 1 + this.speed*.072
-    span *= Math.max(1, .88/Math.pow(camera.aspect,.72))
-    span *= this.space ? 1-.18*win : 1+.34*transition
-    if (w.goal && this.motion) {
-      const beat = Math.min(1, transition*(this.space ? 2 : 1.45))
-      span *= 1-.4*Math.sin(Math.PI*beat)
+    this.ground+=rise*(Math.abs(rise)>d?1:1-Math.exp(-dt*9))
+    const cY=Math.cos(w.yaw), sY=Math.sin(w.yaw)
+    this.speed+=(Math.hypot(p.vx,p.vz)/3.8-this.speed)*(1-Math.exp(-5*dt))
+    this.clock+=dt
+    const win=T.MathUtils.smoothstep(transition,.61,.96)
+    const lift=T.MathUtils.smoothstep(d,860000,2200000)
+    const bend=T.MathUtils.smoothstep(d,134000,590000)
+    const angle=.955-.27*w.yaw-.385*bend+.52*lift
+    const camera=this.camera
+    let span=6.65-1.2*lift
+    if(this.motion) {
+      span*=1+this.speed*.072
+      const peak=this.swallow.find(f=>f.earth || f.sun)
+      if(peak)span*=1-.255*Math.sin(Math.PI*Math.min(1,peak.age/peak.duration))**2
     }
-    const angle = this.space ? 1.09 : .955 - .27*w.yaw
-    const dist = span/(2*Math.tan(camera.fov*Math.PI/360))
+    span*=Math.max(1,.88/Math.pow(camera.aspect,.72))
+    if(win)span*=1-.18*win
+    const dist=span/(2*Math.tan(camera.fov*Math.PI/360))
     camera.position.set(0,dist*Math.sin(angle)+.32,dist*Math.cos(angle))
-    const rumble=this.motion && !w.finished ? (w.response?.shake || 0)*.049:0
-    const dusk=this.space ? 0 : T.MathUtils.smoothstep(Math.log(d),1.4,5.2)
-    this.sun.intensity=this.space?3.18:2.84-.63*dusk
-    this.sky.intensity=this.space?1.48:1.6-.12*dusk
-    if (this.scene.fog) {
-      this.scene.fog.near = dist + span*(1.1-1.65*w.yaw)
-      this.scene.fog.far = dist + span*1.59
-    }
+    const rumble=this.motion && !w.finished ? (w.response?.shake || 0)*.044+this.pop*.022:0
     camera.lookAt(rumble*Math.sin(this.clock*42),.32+rumble*Math.cos(this.clock*51),0)
     camera.updateMatrixWorld()
-    if (this.space) this.stars.scroll(p.x,p.z)
-    const v = this.vox
+    const mix=w.next ? w.blend || 0:0
+    if (w.globe || w.earth || w.next?.globe) {
+      // Integrate in screen space. Coordinate rebasing at liftoff and
+      // solar-scale velocities must never whip the background past us.
+      const rate=this.motion && !w.finished ? (w.earth?.dead ? .48 : 1.35)*dt : 0
+      this.starX+=p.vx*rate
+      this.starZ+=p.vz*rate
+      this.stars.scroll(this.starX,this.starZ)
+    }
+    if (mix>0) {
+      this.layer(w,dt,-1,span,angle,dist,win,false)
+      this.layer(w.next,0,mix,span,angle,dist,win,true)
+    } else this.layer(w,dt,1,span,angle,dist,win,false)
+    const pulse=this.motion && !w.finished ? w.response?.pulse || 0:0
+    this.hero.animate({vx:p.vx*cY+p.vz*sY,vz:p.vz*cY-p.vx*sY},this.clock,
+      this.pop,angle,win,pulse,this.inhale,this.recoil)
+    const offset=.139*span*win
+    this.hero.group.position.set(0,offset*Math.cos(angle),-offset*Math.sin(angle))
+    this.renderer.clearDepth()
+    this.renderer.render(this.foreground,camera)
+  }
+
+  layer(w,dt,blend,span,angle,dist,win,preview) {
+    const p=w.player, d=p.d, camera=this.camera
+    const cY=Math.cos(w.yaw),sY=Math.sin(w.yaw)
+    const ground=preview?cameraFloor(w):this.ground
+    const globe=w.globe?horizon(w):null
+    const space=w.ground===null
+    const r=this.renderer
+    const dusk=T.MathUtils.smoothstep(Math.log(d),1.4,5.2)
+    this.sun.intensity=space||globe?3.03:2.84-.63*dusk
+    this.sky.intensity=space?1.25:1.6-.12*dusk
+    this.scene.fog=w.heading?this.haze:null
+    this.haze.near=dist+span*(1.1-1.65*w.yaw)
+    this.haze.far=dist+span*1.59
+    const quiet=w.earth?.dead?T.MathUtils.smoothstep(w.t-w.eclipse,.78,4.1):0
+    this.stars.visible=space||!!globe
+    this.stars.material.uniforms.power.value=.85-quiet*.58
+    r.setClearColor(this.stars.visible?(quiet?this.night.copy(this.blue).lerp(this.black,quiet):this.blue):rgb(w.ground),1)
+    this.air.visible=false
+    const v=this.vox
     v.reset()
-    w.terrain?.draw(v,w,ground,span,camera.aspect,angle,dist)
-    const ca=Math.cos(angle), sa=Math.sin(angle), lens=span*.5/dist
+    v.mesh.rotation.y=w.yaw
+    if (globe||w.earth && !w.earth.dead) {
+      const g=globe || (preview?w.facing:fromOrbit(w))
+      if (Math.abs(g.cx)<g.r+11 && Math.abs(g.cz)<g.r+11) {
+        drawGlobe(v,w,g,camera,this.clock)
+        this.air.show(g.cx,g.cy,g.cz,g.r)
+      }
+    } else if(w.terrain) w.terrain.draw(v,w,ground,span,camera.aspect,angle,dist)
+    const ca=Math.cos(angle),sa=Math.sin(angle),lens=span*.5/dist
     for (const e of w.entities) {
       if (win===1) break
-      if (e.terrain || e.dead || e.hidden || d < e.min || d > e.max) continue
-      let m = e.m
+      if (e.terrain || e.dead || e.earth || e.hidden || d<e.min || d>e.max) continue
+      let m=e.m
       while (m.far && d>=m.farAt) m=m.far
-      const s = e.scale/d
-      const x = (e.x-p.x)/d, z = (e.z-p.z)/d, r = m.extent*s
-      const y = (e.y-ground)/d, top = y + m.top*s
-      const rx = x*cY+z*sY, rz = z*cY-x*sY
-      if (Math.max(m.extent,m.top-m.bottom)*s<.004) continue
-      // Bound the visible model and the shadow it can cast onto the frame.
-      // The light is fixed relative to this camera as the city rotates.
-      const low=Math.min(0,y+m.bottom*s), shadow=Math.max(0,top)
-      const half=span*.5+lens*((.32-low)*sa+(r-rz)*ca)+.1
-      if (top < -12 || Math.abs(rx)>half*camera.aspect+r+(rx<0?shadow:0)
-          || (top-.32)*ca-(rz-r)*sa < -half
-          || (low-.32)*ca-(rz+r+.5*shadow)*sa > half) continue
-      const pixels = Math.max(2*m.extent,m.top-m.bottom)*s*innerHeight/span
-      const sink = w.terrain && (e.onGround || !e.update && !e.kit) && e.size<d*1.8 ? w.terrain.depth(e.x,e.z)/d : 0
-      v.model(voxelModel(m,pixels),x,y-sink,z,s*(1-win),e.ry)
-      if (e.kit && !w.finished) this.responseFX.equipment(v,w,e,x,y-sink,z,s,this.motion)
-    }
-    for (let i=this.swallow.length-1;i>=0;i--) {
-      const f = this.swallow[i], t = (f.age+=dt)/f.duration
-      if (t>=1) { this.swallow.splice(i,1); continue }
-      const pull = f.goal ? t*t*t : t
-      const a = pull*pull*2.6, c = Math.cos(a), sn = Math.sin(a), l = (1-pull*pull)/d
-      const x = (f.x-p.x)*l,z = (f.z-p.z)*l
-      const lift = f.goal ? .78 : .36
-      v.model(f.m,c*x+sn*z,(f.y-ground)*l+.46*t+lift*Math.sin(t*Math.PI),
-        c*z-sn*x,f.scale*l*(1-.7*pull),f.ry+a,Math.sin(pull*Math.PI*.84))
-    }
-    for (let i=this.sparks.length-1;i>=0;i--) {
-      const f = this.sparks[i], t = (f.age+=dt)/.51
-      if (t>=1) { this.sparks.splice(i,1); continue }
-      const a = Math.sqrt(t), s = f.size*(1-t*t)
-      v.cube((f.x-p.x)/d+f.vx*a,.42+f.vy*t-t*t*.8,(f.z-p.z)/d+f.vz*a,s,s,s,f.color,Math.cos(t*6),Math.sin(t*6))
-    }
-    this.debris.draw(v,w,ground,dt)
-    this.responseFX.draw(v,w,ground,this.renderer.domElement.height,this.motion)
-    if (win>0) {
-      const offset = .139*span*win
-      this.hero.group.position.set(0,offset*Math.cos(angle),-offset*Math.sin(angle))
-      for (const burst of this.fireworks) {
-        const t=(this.clock*.53+burst.offset)%1
-        const length = span*(.012+.14*Math.sqrt(t))*win
-        const size = .014*span*(1-t)*win
-        for (let i=0;i<31;i++) {
-          const a=i*2.4, r=length*(.72+(i%4)*.1)
-          const x=burst.x*camera.aspect*span+r*Math.cos(a)
-          const y=burst.y*span+r*Math.sin(a)-t*t*.14*span
-          v.cube(x,.32+Math.cos(angle)*y,-Math.sin(angle)*y,size,size,size,i%4?burst.color:rgb(0xfffbea))
+      const s=e.scale/d
+      let x=(e.x-p.x)/d,z=(e.z-p.z)/d,y=(e.y-ground)/d
+      let scale=s*(1-win)
+      const radius=m.extent*s
+      let frame
+      if (globe) {
+        frame=tangent(globe,e.x,e.z)
+        const facing=frame[3]*(camera.position.x-globe.cx)+frame[4]*(camera.position.y-globe.cy)+frame[5]*(camera.position.z-globe.cz)
+        if (facing<globe.r-.45) continue
+        x=frame[9]; z=frame[11]; y+=frame[10]
+        scale*=1-T.MathUtils.smoothstep(globe.flight,.78,1)
+      } else if (space && !e.goal) {
+        if (preview) scale*=T.MathUtils.smoothstep(w.facing.flight,.61,1)
+        if (!e.outer) {
+          const retreat=w.earth.dead?T.MathUtils.smoothstep(w.t-w.eclipse,0,1.65):0
+          scale*=(1-retreat)*(.16+.84*T.MathUtils.smoothstep(e.size/d,.025,.15))
         }
+        if(e.outer) scale*=T.MathUtils.smoothstep(e.age,0,.52)
       }
+      const top=y+m.top*s
+      const rx=x*cY+z*sY,rz=z*cY-x*sY
+      if (Math.max(m.extent,m.top-m.bottom)*scale<.004) continue
+      const low=Math.min(0,y+m.bottom*s),shadow=Math.max(0,top)
+      const half=span*.5+lens*((.32-low)*sa+(radius-rz)*ca)+.1
+      if (top < -12 || Math.abs(rx)>half*camera.aspect+radius+(rx<0?shadow:0)
+          || (top-.32)*ca-(rz-radius)*sa < -half
+          || (low-.32)*ca-(rz+radius+.5*shadow)*sa > half) continue
+      const pixels=Math.max(2*m.extent,m.top-m.bottom)*s*innerHeight/span
+      const sink=w.terrain && (e.onGround || !e.update && !e.kit) && e.size<d*1.8 ? w.terrain.depth(e.x,e.z)/d:0
+      if (e.goal) {
+        corona(v,this.air,x,y,z,scale*.5,this.clock)
+        v.glow=1.84+.13*Math.sin(this.clock*2.1)
+      }
+      if (frame) {
+        v.frame=frame
+        v.model(voxelModel(m,pixels),0,(e.y-ground)/d-sink,0,scale,e.ry)
+        v.frame=null
+      } else v.model(voxelModel(m,pixels),x,y-sink,z,scale,e.ry)
+      v.glow=0
+      if (e.kit && !w.finished) this.responseFX.equipment(v,w,e,x,y-sink,z,scale,this.motion)
     }
+    // A bite in progress spans both views, but ages only once per frame.
+    digest(this,w,dt)
+    if (!preview) this.debris.draw(v,w,ground,dt)
+    this.responseFX.draw(v,w,ground,this.renderer.domElement.height,this.motion)
     v.flush()
-    const pulse=this.motion && !w.finished ? w.response?.pulse || 0 : 0
-    this.hero.animate({vx:p.vx*cY+p.vz*sY, vz:p.vz*cY-p.vx*sY},this.clock,this.pop,angle,win,pulse)
-    const renderer = this.renderer
-    this.light.render(renderer,this.scene,camera,this.space)
-    renderer.clearDepth()
-    renderer.render(this.foreground,camera)
+    this.light.render(r,this.scene,camera,space||!!globe,blend)
   }
 }

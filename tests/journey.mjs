@@ -4,10 +4,12 @@ import assert from 'node:assert/strict'
 // The injected helper fast-forwards the simulation using only 8-way movement.
 // Vite and the production bundle don't contain any test or level shortcuts.
 const simulation = `
-window.runTo = (limit) => {
+window.eclipsed = () => world.earth?.dead && sound.afterEarth && !world.finished
+window.runTo = (limit,untilEarth=false) => {
   const w = world, p = w.player
+  if (limit==='overlap') limit=w.end*.775
   let next = 0, angle = 0
-  while(!w.finished && w.t<230 && p.d<limit) {
+  while(!w.finished && w.t<230 && p.d<limit && (!untilEarth || !w.earth.dead)) {
     if(w.t>=next) {
       let best = Infinity
       for (const e of w.food) {
@@ -24,7 +26,9 @@ window.runTo = (limit) => {
     }
     for(const part of view.swallow) part.age+=1/36
     for(const part of view.sparks) part.age+=1/36
+    for(const part of view.hits) part.age+=1/36
     w.step(Math.cos(angle),Math.sin(angle),1/36)
+    survey(w,1/36)
     time+=1/36
   }
   return [phase, p.d, w.count, w.t, w.finished]
@@ -59,13 +63,32 @@ try {
       await page.evaluate(()=>window.runTo(570))
       await snap('Bay')
     }
+    if(stage==='Outer Space') {
+      const earth=await page.evaluate(()=>window.runTo(Infinity,true))
+      assert(!earth[4])
+      await snap('Earth')
+      await page.waitForFunction(()=>window.eclipsed(),null,{timeout:15000})
+      for (const [label,size] of [['void',8e7],['corona',9e8]]) {
+        console.log(label,await page.evaluate(d=>window.runTo(d),size))
+        await snap(label)
+      }
+    }
+    if(stage!=='Outer Space') {
+      const next=await page.evaluate(()=>window.runTo('overlap'))
+      assert(!next[4])
+      await snap('approach-'+next[0])
+    }
     const result = await page.evaluate(()=>window.runTo(Infinity))
     console.log('Complete',result)
     assert(result[4])
+    if(stage==='Outer Space') {
+      await page.waitForTimeout(475)
+      await snap('final-bite')
+    }
   }
   await page.waitForSelector('#dialogTitle',{timeout:16000})
   await snap('won')
-  assert.match(await page.locator('#dialogTitle').innerText(),/Earth eaten/i)
+  assert.match(await page.locator('#dialogTitle').innerText(),/Sun consumed/i)
   await page.click('.dialog [data-action=play]')
   assert.equal(await page.locator('#size').innerText(),'4 cm')
   assert.deepEqual(errors,[])

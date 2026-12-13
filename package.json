@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build && node scripts/standalone.mjs",
     "preview": "vite preview",
-    "test": "node tests/terrain.mjs && node tests/response.mjs && node tests/roam.mjs && node tests/progression.mjs",
+    "test": "node tests/terrain.mjs && node tests/fracture.mjs && node tests/response.mjs && node tests/score.mjs --unit && node tests/roam.mjs && node tests/progression.mjs",
     "test:chaos": "node tests/chaos.mjs && node tests/score.mjs",
     "test:scenes": "node tests/scenes.mjs",
     "test:browser": "node tests/browser.mjs && node tests/journey.mjs",
