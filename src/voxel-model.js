@@ -172,14 +172,16 @@ export function voxelModel(m,pixels) {
     cache.set(m,item)
   }
   if (item.native || pixels<30 || !m.parts.length) return item.raw
-  const level=pixels<64 ? 0 : pixels<128 ? 1 : pixels<256 ? 2 : 3
+  // Smaller increments keep the silhouette steady as individual voxels
+  // approach screen resolution. Retain the same grid on detailed facades.
+  const level=min(9,floor(Math.log2(pixels/30)*3))
   if (item.levels[level]) return item.levels[level]
   const b=item.bounds ??= describe(m)
-  let n=[17,29,45,63][level]
+  let n=[17,21,25,29,33,39,45,51,57,63][level]
   // Dense architectural detail and very slender suspension bridges need a
   // finer minimum lattice even when the whole model is small on screen.
   if (m.parts.length>=70) n=max(n,61)
   if (m.parts.length>=300 && b.short*9<b.long) n=195
-  const marks=[0,2,6,12][level]
+  const marks=[0,1,1,2,3,5,6,8,10,12][level]
   return item.levels[level]=rasterize(m,b,n,marks)
 }

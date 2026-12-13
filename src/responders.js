@@ -316,43 +316,10 @@ function ship(w) {
   return {body}
 }
 
-function orbiter(w) {
-  const {model:body,b}=build(w,.5)
-  const hull=0x262941, fin=0x434862, trim=0x8688a4, glow=0x80e6f5
-  b(0,0,0,14,6,45,hull)
-  b(0,3,6,18,6,33,fin)
-  b(0,5,18,10,6,16,hull)
-  b(0,6,28,6,4,8,trim)
-  b(0,10,13,10,3,19,0x286989)
-  b(0,13,14,7,2,12,glow)
-  b(0,15,16,4,1,4,glint)
-  b(0,9,-2,11,4,10,hull)
-  b(0,13,-3,6,1,4,ochre)
-  for (const s of sides) {
-    for (let i=0;i<6;i++){
-      const x=s*(9+i*2.7)
-      b(x,4,-i*4.66,3,4,35-i*4,hull)
-      b(x,8,14-i*6.61,3,1.4,5.42,trim)
-      if(i<5)b(x,8,8-i*6.58,3,1,3,ochre)
-    }
-    b(21.5*s,3,-19,9,6,18,fin)
-    b(22*s,4,-11,4,6,12,trim)
-    b(22*s,8,-19,2,3,16,glow)
-    b(13*s,5,-20,7,6,19,fin)
-    b(13*s,11,-22,4,4,13,hull)
-    b(13*s,14,-22,4,1,7,ochre)
-    b(13*s,5,-29,6,5,4,black)
-    b(13*s,6,-31,5,3,2,glow)
-    b(5*s,2,-22,7,7,11,hull)
-    b(5*s,3,-27,4,5,4,glow)
-  }
-  return {body}
-}
-
 export function responders(w) {
   return {
     officer:person(w,false), patrol:patrol(w), policeHeli:helicopter(w,true),
     guard:person(w,true), truck:truck(w), tank:crawler(w), heli:helicopter(w,false),
-    jet:jet(w), ship:ship(w), orbiter:orbiter(w),
+    jet:jet(w), ship:ship(w),
   }
 }

@@ -5,11 +5,11 @@ const color = (hex,brightness=1)=>new T.Color(hex).multiplyScalar(brightness)
 const smoke=[0x443f40,0x5a5350,0x6f6861,0x7d7871,0xa7a29a].map(c=>color(c))
 const frost=color(0xb5ced0), vapor=color(0xe1dccb), sand=color(0xb5a289)
 const ivory=color(0xfff6d7,3), ember=color(0xff7522,2.2), gold=color(0xffad3d,2)
-const red=color(0xff2d1a,2), blue=color(0x2689ff,2.6), ice=color(0x86ddff,1.7)
+const red=color(0xff2d1a,2), blue=color(0x2689ff,2.6)
 const sides=[-1,1]
 
 // Small depth-tested halos, drawn together. These light the individual
-// signal lamps and passing shots without an extra light per vehicle.
+// signal lamps and glints without an extra light per vehicle.
 class Halos extends T.Points {
   constructor() {
     const geo=new T.BufferGeometry()
@@ -70,12 +70,13 @@ export class ResponseFX {
     const kit=e.kit
     if (kit.rotor) v.model(kit.rotor,x,y,z,s,w.t*(motion?23:6)+e.phase)
     if (kit.flashA) {
-      const lit=sin(15*w.t+e.phase)>0
+      const wave=motion ? sin(9.7*w.t+e.phase) : sin(e.phase)
+      const lit=wave>0
       v.model(lit?kit.flashA:kit.flashB,x,y,z,s,e.ry)
       const side=(lit?-1:1)*(kit.rotor?.9:.53)*s
       const lamp=lit?red:blue
       this.halos.shine(x+cos(e.ry)*side,y+(kit.rotor?3.81:2.27)*s,z-sin(e.ry)*side,
-        min(.87,5.1*s),lamp,motion?.82:.3)
+        min(.79,4.6*s),lamp,motion?.16+.41*wave*wave:.2)
     }
     if (kit.rotor) {
       const l=s*(e.kind==='heli'?5.39:4.13)
@@ -84,7 +85,7 @@ export class ResponseFX {
     if (e.spec.wing) {
       const l=e.size/w.player.d
       this.halos.shine(x-sin(e.ry)*l*.59,y+.095*l,z-cos(e.ry)*l*.59,.51*l,
-        e.kind==='jet'?ember:ice,.94)
+        ember,.62)
     }
   }
   trails(v,w,e,ground) {
@@ -119,7 +120,7 @@ export class ResponseFX {
       }
     }
   }
-  volley(v,w,ground,motion) {
+  signals(v,w,ground,motion) {
     const {x,z,d}=w.player
     const r=w.response
     for (const shot of r.shots) {
@@ -127,21 +128,18 @@ export class ResponseFX {
       const x0=(shot.x-x)/d, y0=(shot.y-ground)/d, z0=(shot.z-z)/d
       const angle=Math.atan2(x0,z0)
       const dx=sin(angle),dz=cos(angle)
-      const hot=shot.blue?ice:shot.heavy?ember:gold
-      // A tapering strand of luminous cubes bends toward the orbit ring.
-      // The head is a little brighter than the trail and vanishes on impact.
-      for (let i=0;i<10;i++) {
-        const u=t-i*.025
+      // A few separated motes trace a soft arc into the ring.
+      for (let i=0;i<(motion?6:2);i++) {
+        const u=t-i*.042
         if (u<0) break
         const a=sin(PI*u), drift=a*shot.curve
         const px=x0*(1-u)+.46*u*dx+dz*drift
         const pz=z0*(1-u)+.46*u*dz-dx*drift
-        const py=y0*(1-u)+u*.47+a*(shot.heavy?.62:.18)
-        const size=(.029+.068*power)*(1-.079*i)
-        v.cube(px,py,pz,size,size,size*(i===0?1.2:1.64),i<2?ivory:hot,dz,dx)
-        if (!i) this.halos.shine(px,py,pz,size*6.7,hot,motion?.77:.3)
+        const py=y0*(1-u)+u*.47+a*.44
+        const size=(.019+.052*power)*(1-.148*i)
+        v.cube(px,py,pz,size,size,size,i<2?ivory:gold,dz,dx)
+        if (!i) this.halos.shine(px,py,pz,size*5.3,gold,motion?.56:.22)
       }
-      if (t<.29 && motion) this.halos.shine(x0,y0,z0,.76*power,hot,(.29-t)*3.35)
     }
     for (const hit of r.sparks) {
       const t=(w.t-hit.start)/.34
@@ -150,7 +148,7 @@ export class ResponseFX {
         const reach=.56+t*(.21+.28*sin(i*2.17))
         const s=(1-t)*(.03+.035*hit.energy)
         v.cube(sin(a)*reach,.39+t*(.33+.39*cos(i*3))-t*t*.28,cos(a)*reach,
-          s,s,s,i%3===0 ? ivory:hit.blue?ice:gold)
+          s,s,s,i%3===0 ? ivory:gold)
       }
     }
   }
@@ -183,11 +181,11 @@ export class ResponseFX {
   }
   draw(v,w,ground,height,motion) {
     const r=w.response
-    if (r && !w.finished) {
-      r.crowd?.draw(v,w,ground)
+    if (r && r.region<3 && !w.finished) {
+      r.crowd?.draw(v,w,ground,motion)
       for (const e of r.units) if (!e.dead && !e.hidden) this.trails(v,w,e,ground)
       this.collapse(v,w,ground)
-      this.volley(v,w,ground,motion)
+      this.signals(v,w,ground,motion)
     }
     this.halos.flush(w,height)
   }

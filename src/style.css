@@ -19,7 +19,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
 button:focus-visible,input:focus-visible{outline:3px solid var(--paper);outline-offset:5px}
 button svg,i,svg{display:block}
 i svg,button svg{height:1em;width:1em}
-#game,#world,#menu,.cover,#hud,#overlay,#wash{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+#game,#world,#menu,.cover,#hud,#overlay{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
 #game{touch-action:none;isolation:isolate;background:radial-gradient(ellipse at 15% 20%,#232d42,transparent 57%),radial-gradient(ellipse at 86% 92%,#251e36,transparent 56%),#070f1d}
 #world{display:block;cursor:grab}
 #world:active{cursor:grabbing}
@@ -75,7 +75,7 @@ nav,.tools,.stats,.dialog{filter:drop-shadow(0 .37vh 0 #101c2033)}
   --face:#1a282bce;--side:#111c1e66;--depth:3px;font-size:calc(var(--w)*.44);
 }
 .icon svg{flex-shrink:0}
-#hud,#wash{pointer-events:none}
+#hud{pointer-events:none}
 .stats{
   position:absolute;left:max(var(--m),env(safe-area-inset-left));top:max(var(--m),env(safe-area-inset-top));
   font-size:clamp(31px,4.8vh,66px);min-width:4.7em;padding:.2em .46em .36em;
@@ -87,7 +87,7 @@ nav,.tools,.stats,.dialog{filter:drop-shadow(0 .37vh 0 #101c2033)}
 .meter{margin-top:.15em;height:.14em;background:#52605b;position:relative}
 #growth{background:var(--sun);height:100%;min-width:2%;transition:width .15s linear}
 .meter:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to right,transparent 0,transparent calc(10% - 2px),#1a2929 calc(10% - 2px),#1a2929 10%)}
-#level,#banner,#tips,#pickup{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}
+#level,#tips,#pickup{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}
 #level,#tips{background:var(--panel);display:flex;align-items:center;gap:.37em;padding:.34em .69em .38em;line-height:1;font-size:clamp(21px,3.4vh,42px);--cut:3px}
 #level{top:max(var(--m),env(safe-area-inset-top));letter-spacing:.02em}
 #level svg{color:var(--sun);width:.7em;height:.7em}
@@ -108,15 +108,13 @@ nav,.tools,.stats,.dialog{filter:drop-shadow(0 .37vh 0 #101c2033)}
 .keys{display:flex;align-items:center;gap:.12em}
 kbd{font:inherit;font-size:.81em;color:var(--ink);background:var(--paper);border-bottom:3px solid #bfac92;padding:.04em .23em;border-radius:2px}
 kbd:last-child{margin-right:.45em}
-#pickup,#banner{
+#pickup{
   top:34%;font-size:clamp(24px,4vh,56px);color:var(--paper);
   -webkit-text-stroke:.12em var(--ink);paint-order:stroke fill;text-shadow:0 .09em var(--ink);
 }
 #pickup{opacity:0}
-#banner{top:22%;font-size:clamp(36px,7vh,92px);text-transform:uppercase;letter-spacing:.02em}
 #stick{width:110px;height:110px;border-radius:100%;background:#1c302e55;position:absolute;border:3px solid #f8ead6a8;transform:translate(-50%,-50%);display:grid;place-items:center}
 #stick div{border-radius:100%;width:46px;height:46px;background:#fff3ddf0;border:3px solid var(--ink);box-shadow:0 4px #14191770}
-#wash{opacity:0}
 #overlay{display:grid;place-items:center;background:#101b21a1;backdrop-filter:blur(6px);padding:16px}
 .dialog{
   --btn:min(290px,72vw,48vh);--cut:7px;
@@ -157,7 +155,6 @@ input[type=checkbox]{width:20px;height:20px}
   #pickup{font-size:6.5vw}
   #level{top:calc(max(var(--m),env(safe-area-inset-top)) + 65px);font-size:22px}
   #tips{font-size:5vw}
-  #banner{font-size:9vw}
 }
 @media(max-height:500px){
   .dialog{padding:23px 26px;width:min(410px,94vw);--btn:54vh}

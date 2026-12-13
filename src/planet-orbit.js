@@ -1,5 +1,6 @@
 import { randomFrom } from './world.js'
 import { climate, land } from './planet-map.js'
+import { Solar } from './solar.js'
 
 const TAU = Math.PI*2, km = 1000
 // Only the exposed shell of the voxel sphere is needed. Generate with integer
@@ -94,9 +95,9 @@ function comet(w,i) {
 }
 
 export function orbit(w) {
-  w.setup({ground:null,pace:()=>2.74,start:[-8720*km,3660*km]})
-  w.add(earth(w),{name:'Earth',size:12742*km,scale:12742*km,goal:true,radius:3400*km,
-    y:1300*km,update(e,t){e.ry=.19*Math.sin(.14*t);e.y=(1300+90*Math.sin(t*.7))*km}})
+  w.setup({ground:null,pace:()=>w.earth?.dead ? 1.92 : 2.74,start:[7700*km,0]})
+  w.earth=w.add(earth(w),{name:'Earth',size:12742*km,scale:12742*km,radius:3400*km,
+    gain:1.55,earth:true,y:1300*km,epoch:0,update(e,t){e.ry=.12*(t-e.epoch)}})
   // This is a compressed celestial neighbourhood. Actual moon and planet
   // diameters, but orbits are close enough to slingshot between them.
   function place(m,name,d,r,a,v,gain=1,scale=d,spin=false) {
@@ -315,18 +316,36 @@ class OuterSpace {
   cells=new Map()
   eaten=new Map()
   pull=0
-  constructor(w) { this.models=outerModels(w) }
+  constructor(w) {
+    this.models=outerModels(w)
+    this.solar=new Solar(w,ball)
+  }
 
   step(w,dt) {
-    const p=w.player, earth=w.goal
+    const p=w.player, earth=w.earth
+    if (earth.dead) {
+      // The departing belt has finished receding. Retire its physics too,
+      // so invisible pebbles can never drive growth in the quiet section.
+      if (!this.cleared && w.t-w.eclipse>=1.65) {
+        w.retire(new Set(w.entities.filter(e=>!e.earth && !e.goal && !e.outer)))
+        this.cells.clear()
+        this.eaten.clear()
+        this.cleared=true
+      }
+      this.solar.step(w,dt)
+      return
+    }
     if(p.d>=earth.size && !earth.dead) {
       const dx=p.x-earth.x,dz=p.z-earth.z,r=Math.hypot(dx,dz)
       if(this.pull || r>4*p.d || Math.abs(dz)>3*p.d) {
         // A distant Earth accelerates into view, matching outward motion
         // as it catches up. Leave the last approach entirely to the player.
         this.pull=Math.min(1,this.pull+dt*.79)
-        if(r>1.5*p.d) {
-          const excess=r-1.5*p.d
+        // Far beyond planetary size the gravity well can pull Earth all
+        // the way in, even on a straight flight out of the inner system.
+        const approach=Math.max(.35,1.5-1.4*Math.max(0,p.d/earth.size-1.32))*p.d
+        if(r>approach) {
+          const excess=r-approach
           const outward=Math.max(0,(p.vx*dx+p.vz*dz)/r)*p.d
           const amount=Math.min(excess,dt*this.pull*(outward+1.36*excess))/r
           earth.x+=dx*amount

@@ -197,6 +197,56 @@ export function passingTraffic(w,craft=models(w),minimum=0) {
   }})
 }
 
+// Keep the same metre grid through San Francisco. The regional survey
+// uses a wider street plan, so register it on Alamo Square and the
+// bridge, tapering the difference to zero outside the Bay Area.
+function register(value,origin) {
+  const v=value-origin, u=Math.abs(v)
+  if (u<11160) return v/3.1
+  if (u>64000) return value
+  const inner=3600*Math.sign(v)
+  return inner+(origin+Math.sign(v)*64000-inner)*((u-11160)/(64000-11160))
+}
+const east=x=>register(x,-1620)
+const south=z=>register(z,51)
+function alignBay(w) {
+  for (const e of w.entities) {
+    const {x,z}=e
+    e.x=east(x); e.z=south(z)
+    if(e.terrain) {
+      // Adjacent land columns must share the *same* transformed edge.
+      const m=w.model()
+      for(const p of e.m.parts) {
+        const u=x+p.x,v=z+p.z
+        const a=east(u-p.a*.5),b=east(u+p.a*.5),c=south(v-p.c*.5),f=south(v+p.c*.5)
+        m.box((a+b)/2-e.x,p.y,(c+f)/2-e.z,b-a,p.b,f-c,p.color,Math.atan2(p.sn,p.cs))
+      }
+      e.m=m
+      const s=Math.min(1,(east(x+e.size*.5)-east(x-e.size*.5))/e.size)
+      e.size=Math.max(e.size*s,...e.children.map(c=>c.size))
+      e.radius=e.size*.2
+      continue
+    }
+    const u=Math.max(Math.abs(x+1620),Math.abs(z-51))
+    const s=1/3.1+(1-1/3.1)*Math.min(1,Math.max(0,(u-11160)/25000))
+    e.scale*=s
+    if(!e.signature) e.size*=s
+    e.min*=s; e.max*=s; e.radius*=s
+    if (e.update) {
+      // Routes use their authored centres. Project each absolute sample,
+      // keeping unmodified axes for paths that only move in one direction.
+      const move=e.update
+      e.update=(o,t,dt,d)=>{
+        o.x=x; o.z=z
+        move(o,t,dt,d)
+        o.x=east(o.x); o.z=south(o.z)
+        o.y*=s
+      }
+    }
+  }
+  w.start=[east(w.start[0]),south(w.start[1])]
+}
+
 export function coast(w) {
   const p=models(w), random=w.random
   w.setup({start:[5140,-230],ground:0x357fa5,groundY:-.096*km})
@@ -287,6 +337,7 @@ export function coast(w) {
     fly(w,i%2?p.jet:p.air,Math.cos(a)*r,Math.sin(a)*r,r*.107,a+Math.PI*.45,r*.58)
   }
   regions.finish()
+  alignBay(w)
   passingTraffic(w,p)
 }
 

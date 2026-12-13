@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { atScale } from '../src/stages.js'
+import { atScale, overlap, survey } from '../src/stages.js'
+import { horizon, fromOrbit } from '../src/round.js'
 import { circumference as lap, degree } from '../src/globe.js'
 
 function arrive(w,d,x,z) {
@@ -69,11 +70,16 @@ backtrack(city,125,11023,-13031)
 arrive(city,2501,16500,11700)
 city.step(1,0,1/60)
 assert(city.finished && !city.food.find(e=>e.signature).dead)
+const preview=overlap(city,1/60)
+const location=[preview.player.x,preview.player.z]
 const coast=atScale(1,city)
+assert.equal(coast,preview)
+assert.deepEqual([coast.player.x,coast.player.z],location)
 assert.equal(coast.player.vx,city.player.vx)
 assert.equal(coast.player.d,city.player.d)
 assert.equal(coast.mass,city.mass)
-assert(coast.player.x>40000 && coast.player.z>30000)
+assert.equal(coast.player.x,city.player.x)
+assert.equal(coast.player.z,city.player.z)
 assert(coast.food.some(e=>e.signature && !e.dead))
 const bridgeRun=atScale(0)
 arrive(bridgeRun,1250,-1425,-1690)
@@ -81,6 +87,15 @@ bridgeRun.step(1,0,1/60)
 assert(bridgeRun.food.find(e=>e.signature).dead && !bridgeRun.finished)
 arrive(bridgeRun,2501,0,0)
 assert(atScale(1,bridgeRun).food.find(e=>e.signature).dead)
+const halfRun=atScale(0)
+const bridge=halfRun.food.find(e=>e.signature)
+arrive(halfRun,bridge.size/2,bridge.x+480*Math.sin(bridge.ry),bridge.z+480*Math.cos(bridge.ry))
+halfRun.step(1,0,1/60)
+assert(!bridge.dead && bridge.fracture.cut)
+arrive(halfRun,2501,9000,2000)
+const kept=atScale(1,halfRun).food.find(e=>e.signature)
+assert(!kept.dead && kept.fracture.cut && kept.fracture.cut.nz*bridge.fracture.cut.nz>0)
+assert(Math.hypot(kept.x-bridge.x,kept.z-bridge.z)<3,'Unconsumed span shifted')
 
 cross(coast,80000,-939000,0,-1,0)
 cross(coast,80000,1099000,0,1,0)
@@ -108,16 +123,38 @@ for (const [a,b] of [[x-lap,z],[x+lap*.5,lap*.5-z],[x+lap*137,z-lap*49]]) {
   assert(!nearby(atlas).some(e=>e.name==='Tokyo'))
 }
 
+arrive(atlas,atlas.end,x,z)
+const last=horizon(atlas)
+const launched=atScale(3,atlas)
+const first=fromOrbit(launched)
+for (const key of ['r','cx','cy','cz','tilt','lat','lon']) assert(Math.abs(first[key]-last[key])<1e-7,key)
+assert.equal(launched.chart,atlas.globe.grid)
+// Even a pause in growth after the horizon curves must resolve smoothly.
+const empty=atScale(2)
+arrive(empty,empty.end*.79,-154*degree,8*degree)
+empty.started=true
+for (let i=0;i<155;i++) {
+  const last=empty.blend || 0
+  survey(empty,1/60)
+  assert(empty.blend>=last)
+}
+assert(empty.finished && empty.blend===1 && empty.player.d<empty.end)
+const takeoff=horizon(empty), over=fromOrbit(atScale(3,empty))
+for(const key of ['cx','cy','cz','r','tilt'])assert(Math.abs(takeoff[key]-over[key])<1e-7,key)
 const space=atScale(3)
 cross(space,3300000,32590000,0,1,0)
 arrive(space,4000000,510000000,-160000000)
 assert(nearby(space).length)
 arrive(space,13000000,510000000,-160000000)
 for (let i=0;i<360;i++) space.step(1,0,1/60)
-const p=space.player, earth=space.goal
-assert(!space.finished && Math.hypot(p.x-earth.x,p.z-earth.z)<2*p.d)
-for (let i=0;i<150 && !space.finished;i++) {
+const p=space.player, earth=space.earth
+assert(!space.finished && (earth.dead || Math.hypot(p.x-earth.x,p.z-earth.z)<2*p.d))
+for (let i=0;i<150 && !earth.dead;i++) {
   space.step((earth.x-p.x)/p.d,(earth.z-p.z)/p.d,1/60)
 }
-assert(space.finished && earth.dead)
-console.log('Free movement, streaming, alternate routes, globe crossings and distant Earth capture passed.')
+assert(!space.finished && earth.dead && space.goal.name==='Sun')
+space.step(0,0,1/60)
+arrive(space,space.goal.size,space.goal.x,space.goal.z)
+space.step(1,0,1/60)
+assert(space.finished && space.goal.dead)
+console.log('Streaming, alternate routes, split bridges, globe crossings, Earth and Sun passed.')

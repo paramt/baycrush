@@ -8,8 +8,8 @@ export function blockMaterial() {
     shader.vertexShader='attribute float pitch; varying vec4 cells;\n'+
       shader.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
-        vec3 dims=vec3(length(instanceMatrix[0].xyz),instanceMatrix[1].y,length(instanceMatrix[2].xyz));
-        cells=vec4((position+.5)*round(dims/max(pitch,.00001))-.05*normal,smoothstep(.011,.036,pitch));
+        vec3 dims=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+        cells=vec4((position+.5)*round(dims/max(pitch,.00001))-.05*normal,pitch<0.?pitch:smoothstep(.011,.036,pitch));
       `)
     shader.fragmentShader='varying vec4 cells;\n'+
       shader.fragmentShader.replace('#include <color_fragment>', `
@@ -20,6 +20,9 @@ export function blockMaterial() {
           float grain=fract((a.x+a.y)*a.z);
           diffuseColor.rgb*=1.+cells.w*(.145*(grain-.5)-.09*step(.957,grain));
         }
+      `).replace('#include <opaque_fragment>',`
+        if(cells.w<0.) outgoingLight=diffuseColor.rgb*(-cells.w);
+        #include <opaque_fragment>
       `)
   }
   return material
@@ -40,7 +43,7 @@ export class Light {
       uniforms:{
         photo:{value:this.target.texture}, depth:{value:this.target.depthTexture},
         lens:{value:new T.Vector4()}, size:{value:new T.Vector2()},
-        space:{value:false}
+        space:{value:false},oldView:{value:null},mixLevel:{value:1}
       },
       vertexShader:`
         varying vec2 coord;
@@ -49,7 +52,8 @@ export class Light {
           gl_Position=vec4(position.xy,0.,1.);
         }`,
       fragmentShader:`
-        uniform sampler2D photo, depth;
+        uniform sampler2D photo, depth, oldView;
+        uniform float mixLevel;
         uniform vec4 lens;
         uniform bool space;
         varying vec2 coord;
@@ -94,6 +98,13 @@ export class Light {
           col*=1.-.056*dot(edge,edge);
           col+=(n-.5)*.014;
           gl_FragColor=vec4(col*col,tex.a);
+          if(mixLevel<1.) {
+            // The distant landscape resolves first. Both views advance
+            // under the same heading and zoom while the two scales overlap.
+            float zone=length(edge)*.46;
+            float fade=smoothstep(0.,.28,mixLevel*.98+zone-.70);
+            gl_FragColor=mix(texture2D(oldView,coord),gl_FragColor,fade);
+          }
           #include <colorspace_fragment>
         }`
     })
@@ -103,16 +114,22 @@ export class Light {
   resize(r) {
     const size = r.getDrawingBufferSize(this.uniforms.size.value)
     this.target.setSize(size.x,size.y)
+    this.history?.setSize(size.x,size.y)
   }
-  render(r,scene,camera,space) {
+  render(r,scene,camera,space,blend=1) {
     const {near,far,aspect,fov}=camera, k=Math.tan(fov*Math.PI/360)
     this.uniforms.lens.value.set(k*aspect,k,near,near/far-1)
     this.uniforms.space.value=space
     r.setRenderTarget(this.target)
     r.clear()
     r.render(scene,camera)
-    r.setRenderTarget(null)
+    if (blend<0 && !this.history) this.history=new T.WebGLRenderTarget(this.target.width,this.target.height,
+      {depthBuffer:false,colorSpace:T.SRGBColorSpace})
+    this.uniforms.mixLevel.value=blend<0 ? 1:blend
+    this.uniforms.oldView.value=blend>=0 && blend<1 ? this.history.texture:null
+    r.setRenderTarget(blend<0?this.history:null)
     r.clear()
     r.render(this.scene,this.camera)
+    r.setRenderTarget(null)
   }
 }

@@ -3,13 +3,13 @@
 const hz = midi => 440*2**((midi-69)/12)
 const clamp01 = x => Math.min(1,Math.max(0,x||0))
 const scales = [.04,.58,2.4,3.6,7,13,19,52,170,1210,2500,175000,2200000,12742000]
-const tempos = [103,109,116,118,123,128,134,140,144,149,128,143,74,94]
+const tempos = [101,103,104,105,107,109,112,127,129,131,124,128,136,149]
 const gaps = {panic:.75,skid:.47,dispatch:2.2,guard:2.7,air:2.25,light:.13,heavy:.32,absorb:.12}
 // Partial strengths for the bowed strings, brass and hollow choir.
 const spectra = {
-  bow:  [0,1,.47,.33,.25,.12,.16,.11,.06,.08,.05,.044,.033,.04,.023,.017],
-  horn: [0,.91,1,.81,.36,.31,.14,.06,.075,.025],
-  choir:[0,1,.05,.36,.09,.28,.16,.07,.014,.07,.026,.018],
+  bow:  [0,1,.38,.257,.154,.093,.078,.041,.032,.024,.014,.008],
+  horn: [0,1,.64,.41,.236,.164,.083,.057,.033,.019],
+  choir:[0,1,.08,.264,.09,.113,.084,.048,.019,.024,.011,.007],
 }
 // Friction band (Hz), decay (s), noise gain, grain pitch (Hz, 0 for soft surfaces).
 const surfaces = {
@@ -22,29 +22,27 @@ const surfaces = {
   asphalt: [ 780, .12, .177, 223],
   water:   [ 960, .24, .137, 318],
 }
-const harmony = [
-  [38,57,61,64,66], [42,57,61,64,69], [35,54,57,62,66], [33,55,59,61,64],
-  [31,54,57,59,62], [38,54,57,61,64], [40,55,59,62,66], [33,55,59,61,64],
+// Share the same five voices between the little opening melody and its
+// orchestral variations. Every chord contains only its root, third and fifth.
+function chord(n,third=3) { return [n,n+7,n+12,n+12+third,n+19] }
+const D=chord(38,4), A=chord(33,4), G=chord(31,4), Bm=chord(35)
+const Dm=chord(38), Bb=chord(34,4), F=chord(41,4), C=chord(36,4)
+const Gm=chord(31), Am=chord(33)
+const daylight=[D,A,Bm,G,D,Bm,G,A]
+const shadow=[Bm,G,D,A,Bm,G,A,Bm]
+const storm=[Dm,Bb,F,C,Gm,Bb,Am,Dm]
+const ascent=[Dm,Dm,Bb,Gm,F,C,Am,Dm]
+const melody=[
+  [[0,4],[3,2],[6,3],[8,4],[12,3]],
+  [[2,3],[5,2],[9,1],[13,2]],
+  [[0,2],[4,3],[6,4],[10,3],[12,2]],
+  [[3,1],[6,2],[8,3],[12,2]]
 ]
-const tune = [
-  [[0,69,2],[3,73,1],[6,76,1],[8,78,3],[12,76,2]],
-  [[2,73,2],[5,69,2],[10,71,2],[13,73,1]],
-  [[0,74,3],[4,73,1],[6,71,2],[10,66,1],[12,69,2]],
-  [[3,64,2],[6,69,2],[12,73,3]],
-  [[0,71,1],[3,74,2],[6,78,2],[10,81,3],[14,78,2]],
-  [[0,76,2],[4,73,3],[10,69,1],[12,66,2]],
-  [[2,67,2],[5,71,2],[8,74,3],[13,76,1]],
-  [[0,73,4],[6,71,1],[8,69,3],[14,64,1]]
-]
-// D minor, with the opening tune's thirds lowered. The E-flat, flat ninth
-// and split fifth creep into the voicings as the player gets larger.
-const minor = [
-  [38,50,57,62,65,76], [39,51,58,62,67,69], [34,53,58,62,65,72], [33,52,58,61,67,70],
-  [38,50,57,60,65,75], [41,53,56,60,63,71], [34,53,58,62,64,69], [37,49,55,58,61,70]
-]
-const shadowTune = [
-  [[0,69],[3,72],[6,76],[8,77],[12,75]], [[2,70],[5,69],[11,67],[14,63]],
-  [[0,74],[4,72],[7,69],[10,65],[12,69]], [[3,64],[6,70],[9,69],[13,61]]
+// The interstellar part has no meter. Phrase lengths deliberately leave
+// space between the low choir and the very distant high notes.
+const orbitals=[
+  [38,57,81,7.6], [33,52,null,6.3], [41,60,72,8.5], [38,57,null,6.8],
+  [34,53,77,9.1], [41,60,null,7.1], [33,52,76,8.3], [38,57,74,9.7]
 ]
 export class Sound {
   phase = 0
@@ -56,7 +54,12 @@ export class Sound {
   streak = 0
   tension = 0
   cooldown = {}
-  tails = new Set()
+  tails = new Map()
+  restUntil = 0
+  previousWeight = 0
+  afterEarth = false
+  fallen = false
+  driftIndex = 0
   nearby = [0,0,0]
   ambience = [0,0,0]
   lastReact = -1
@@ -100,13 +103,13 @@ export class Sound {
       // Give sustained voices their own room. The dry attacks and the short
       // arcade sounds stay centred, even under the longer orchestral tails.
       const room = a.createConvolver(), wet = a.createGain()
-      const impulse = a.createBuffer(2,Math.floor(1.85*a.sampleRate),a.sampleRate)
+      const impulse = a.createBuffer(2,Math.floor(2.55*a.sampleRate),a.sampleRate)
       for (let k=0;k<2;k++) {
         const channel = impulse.getChannelData(k)
         for (let j=0;j<channel.length;j++) channel[j] = (Math.random()*2-1)*(1-j/channel.length)**3
       }
       room.buffer = impulse
-      wet.gain.value = .31
+      wet.gain.value = .36
       room.connect(wet).connect(this.score)
       this.sides = [-.56,.56].map(pan=>{
         const side = a.createStereoPanner()
@@ -128,10 +131,11 @@ export class Sound {
     const vol = this.settings.muted ? 0 : .58
     const t = this.a.currentTime
     this.music.gain.setTargetAtTime(vol*this.settings.music/100*(this.running?1:.14),t,.04)
+    this.score.gain.cancelScheduledValues(t)
     this.score.gain.setTargetAtTime(this.running?1:0,t,.02)
     this.coda.gain.setTargetAtTime(this.won?vol*this.settings.music/100:0,t,.025)
     this.sfx.gain.setTargetAtTime(vol*this.settings.effects/100,t,.02)
-    this.terrain.gain.setTargetAtTime(this.running?1:0,t,.008)
+    this.terrain.gain.setTargetAtTime(this.running&&!this.afterEarth?1:0,t,.008)
   }
   play(active,reset=false) {
     this.running = active
@@ -140,18 +144,35 @@ export class Sound {
       this.nearby.fill(0)
       this.ambience.fill(0)
       this.cooldown = {}
-      // A six-second orbital swell must not follow a quick restart back to
-      // the picnic. Stop it after the pause fader has reached silence.
-      for (const source of this.tails) source.stop(this.a.currentTime+.09)
-      this.tails.clear()
+      if (this.a) this.release(this.a.currentTime+.09)
     }
     if (reset) {
       this.beat = this.phase = this.streak = this.tension = 0
       this.previous = this.lastReact = -1
-      this.won = false
+      this.won = this.afterEarth = this.fallen = false
+      this.restUntil = this.driftIndex = this.previousWeight = 0
+      this.phrase = this.lastChord = null
       this.bpm = tempos[0]
     }
     this.levels()
+  }
+  track(node,end,out) {
+    node.stop(end)
+    if (out===this.sfx) return
+    this.tails.set(node,end)
+    node.onended = ()=>this.tails.delete(node)
+  }
+  release(at) {
+    // A Web Audio source may already have a scheduled stop time. Never
+    // extend a shorter sound when ending an entire phrase.
+    for (const [node,end] of this.tails) if (end>at) node.stop(at)
+    this.tails.clear()
+  }
+  cut(t) {
+    this.score.gain.cancelScheduledValues(t)
+    this.score.gain.setTargetAtTime(0,t,.009)
+    this.release(t+.069)
+    this.score.gain.setTargetAtTime(1,t+.072,.016)
   }
   note(t,f,len,gain,type='sine',out=this.sfx,end=f,attack=.006) {
     const a = this.a, o = a.createOscillator(), env = a.createGain()
@@ -165,7 +186,7 @@ export class Sound {
     env.connect(out)
     if (out===this.echo) env.connect(this.score)
     o.start(t)
-    o.stop(t+len+.01)
+    this.track(o,t+len+.01,out)
   }
   hiss(t,len,freq,gain,out=this.music) {
     const a = this.a, n = a.createBufferSource(), b = a.createBiquadFilter(), env = a.createGain()
@@ -176,7 +197,7 @@ export class Sound {
     env.gain.exponentialRampToValueAtTime(.0001,t+len)
     n.connect(b).connect(env).connect(out)
     n.start(t,Math.random()*.2)
-    n.stop(t+len)
+    this.track(n,t+len,out)
   }
   swell(t,n,len,level,voice,out,end=n,attack=.19) {
     const a = this.a, o = a.createOscillator(), env = a.createGain()
@@ -190,17 +211,14 @@ export class Sound {
     env.gain.linearRampToValueAtTime(0,t+len)
     o.connect(env).connect(out)
     o.start(t)
-    o.stop(t+len+.01)
-    if (len>.5) {
-      this.tails.add(o)
-      o.onended = ()=>this.tails.delete(o)
-    }
+    this.track(o,t+len+.01,out)
   }
   react(diameter,{sirens,rotors,engines}={}) {
     const d = Math.max(.04,diameter||.04)
     let i = 0
     while (i<scales.length-2 && d>=scales[i+1]) i++
     this.tension = i+clamp01(Math.log(d/scales[i])/Math.log(scales[i+1]/scales[i]))
+    if (this.afterEarth) return
     this.nearby[0] = clamp01(sirens)
     this.nearby[1] = clamp01(rotors)
     this.nearby[2] = clamp01(engines)
@@ -217,8 +235,8 @@ export class Sound {
     if (siren>.05 && now>=this.nextSiren) {
       this.nextSiren = now+2.1+Math.random()*1.8
       const n = 71+Math.random()*2, len = .26+Math.random()*.2
-      this.swell(now,n,len,.04*siren,'sine',out,n+6,.26)
-      this.swell(now+len*.91,n+6,len*1.43,.029*siren,'sine',out,n-1,.12)
+      this.swell(now,n,len,.027*siren,'sine',out,n+6,.26)
+      this.swell(now+len*.91,n+6,len*1.43,.02*siren,'sine',out,n-1,.12)
     }
     if (rotor>.05 && this.nextRotor<now+.08) {
       const t = Math.max(now,this.nextRotor)
@@ -235,7 +253,7 @@ export class Sound {
   }
   event(type,intensity=1) {
     const a = this.a
-    if (!a || !this.running || a.state!=='running' || this.settings.muted || !this.settings.effects) return
+    if (!a || this.afterEarth || !this.running || a.state!=='running' || this.settings.muted || !this.settings.effects) return
     const t = a.currentTime, out = this.terrain
     if (!gaps[type] || intensity<.025 || t<this.cooldown[type]) return
     const fx = type==='light'||type==='heavy'||type==='absorb'
@@ -254,7 +272,7 @@ export class Sound {
       this.note(t+.02,983,.16,.093*g,'sine',out)
       this.note(t+.12,725,.23,.094*g,'sine',out)
     } else if (type==='guard') {
-      for (const n of [38,45,51]) this.swell(t,n,.69,.079*g,'horn',out,n-.3,.09)
+      for (const n of (this.phrase||Bm).slice(0,3)) this.swell(t,n,.69,.061*g,'horn',out,n,.09)
       this.note(t,158,.75,.25*g,'sine',out,38)
     } else if (type==='air') {
       this.swell(t,58+pitch,1.17,.071*g,'bow',out,38+pitch,.41)
@@ -271,17 +289,32 @@ export class Sound {
       this.note(t+.035,hz(84+pitch),.132,.062*g,'sine',out,499)
     }
   }
+  // The story is driven by size up to Earth, and by the actual bite after
+  // that. A large diameter on its own never starts the quiet section.
   schedule() {
     const a = this.a
-    if (!this.running || this.settings.muted || a.state!=='running') return
+    if (!a || !this.running || this.won || this.settings.muted || a.state!=='running') return
     const now = a.currentTime
-    if (this.settings.effects) this.traffic(now)
+    if (!this.afterEarth && this.settings.effects) this.traffic(now)
     if (!this.settings.music) return
-    const tension = Math.max(this.tension,[0,3,10,11,12][this.phase]||0)
-    const index = Math.min(tempos.length-2,Math.floor(tension))
-    const bpm = tempos[index]+(tempos[index+1]-tempos[index])*(tension-index)
+    if (this.afterEarth) {
+      if (this.next<now+.265) this.drift(Math.max(now+.01,this.next))
+      return
+    }
+    const heat = this.tension
+    const index = Math.min(tempos.length-2,Math.floor(heat))
+    const bpm = tempos[index]+(tempos[index+1]-tempos[index])*(heat-index)
     this.bpm ??= bpm
     if (!this.next) this.next = now+.023
+    // At skyline scale, cut the street rhythm short. A moment of silence,
+    // then a heavy downbeat in the parallel minor with the full ensemble.
+    if (!this.fallen && heat>=7) {
+      this.fallen = true
+      this.cut(now)
+      this.next = now+.34
+      this.bpm = bpm
+      this.beat = 0
+    }
     // After a very long frame, skip missed subdivisions without playing a
     // backlog or moving the downbeat to match the graphics frame rate.
     if (this.next<now) {
@@ -293,164 +326,130 @@ export class Sound {
       this.bpm += (bpm-this.bpm)*.16
       const step = 15/this.bpm, i = this.beat%16, bar = Math.floor(this.beat/16)%8
       const t = this.next
-      if (tension<1) this.picnic(t+(i%2?.11*step:0),step,i,bar)
-      else if (tension<10) this.pursuit(t,step,i,bar,tension)
-      else this.horizon(t,step,i,bar,tension)
+      // Keep the current voicing until the end of each bar. This also lets
+      // the pickup accents harmonize with the music actually being heard.
+      if (i===0 || !this.phrase) {
+        const progression = this.fallen ? (heat>=11?ascent:storm) : heat>=1?shadow:daylight
+        this.lastChord = this.phrase || D
+        this.phrase = progression[bar]
+        this.changeAt = t
+      }
+      if (!this.fallen) this.street(t+(i%2?.11*step:0),step,i,bar,heat)
+      else this.surge(t,step,i,bar,heat)
       this.next += step
       this.beat++
     }
   }
-  picnic(t,step,i,bar) {
-    const chord = harmony[bar], out = this.score
+  // The same rising three-note answer is heard on the picnic blanket,
+  // in the low strings in town and finally high above the full orchestra.
+  theme(t,i,bar,volume,octave,voice) {
+    for (const [pos,degree] of melody[bar%4]) if (i===pos) {
+      const n = this.phrase[degree]+octave*12
+      if (voice==='keys') {
+        this.note(t,hz(n),.52,volume,'triangle',this.echo)
+        this.note(t+.006,hz(n+12),.184,volume*.31,'sine',this.sides[bar%2])
+      } else {
+        this.swell(t,n,.338,volume,voice,this.sides[bar%2],n,.12)
+      }
+    }
+  }
+  street(t,step,i,bar,heat) {
+    const c=this.phrase, out=this.score, shade=clamp01((heat-.6)/5.7)
+    const phraseTime=16*step
     if ([0,6,11].includes(i)) {
-      const j = i===11 ? chord[1]-12 : chord[0]
-      this.note(t,hz(j),step*(i?4:6),.29,'triangle',out)
-      this.note(t,hz(j),step*5,.11,'sine',out)
+      const f=hz(c[i===11?1:0])
+      this.note(t,f,step*(i?4:6),.27,'triangle',out)
+      this.note(t,f,step*5,.13,'sine',out)
     }
     if ([0,6,12].includes(i)) {
-      for (const [v,n] of chord.slice(1).entries()) {
-        this.note(t+v*.017,hz(n),1.05,i?.042:.066,'triangle',out,hz(n)*1.002)
+      for (let j=2;j<=4;j++) {
+        this.note(t+(j-2)*.017,hz(c[j]),.9,(i?.046:.067)*(1-.52*shade),'triangle',out)
       }
     }
-    if (Math.floor(this.beat/128)%2===0) {
-      for (const [pos,n,l] of tune[bar]) if (pos===i) {
-        this.note(t,hz(n),l*step+.17,.122,'triangle',this.echo)
-        this.note(t,hz(n+12),.15,.034,'sine',this.echo)
-      }
-    } else if (i%2===0 && i!==10) {
-      const f = hz(chord[1+([0,2,1,3,1,0,2,1][i/2])] + (i%6?12:0))
-      this.note(t,f,1.5,.083,'sine',this.echo)
-      this.note(t,f*3,.13,.012,'sine',this.echo)
+    if (Math.floor(this.beat/128)%2===0 || shade>.38) {
+      this.theme(t,i,bar,.116-.031*shade,shade>.47?0:1,shade>.72?'choir':'keys')
+    } else if (i%2===0) {
+      const n=c[[2,3,4,3,2,4,3,1][i/2]]+12
+      this.note(t,hz(n),.76,.087,'sine',this.echo)
     }
-    if (i===0 || i===8 || i===6 || i===14) this.note(t,138,.28,.37,'sine',out,38)
+    if (i===0 && shade>0) {
+      for (const k of [1,2,3]) {
+        this.swell(t,c[k],phraseTime,.057*shade,'choir',this.sides[k%2],c[k],.28)
+      }
+    }
+    if (heat>=2.4 && [0,3,6,8,11,14].includes(i)) {
+      const n=c[i===11||i===14?1:0]+12
+      this.swell(t,n,step*1.82,.085*shade,'bow',this.sides[0],n,.062)
+    }
+    if (heat>=4 && i===0) {
+      this.swell(t,c[0],phraseTime*.94,.096*shade,'horn',this.sides[1])
+    }
+    if (i===0 || i===8 || i===6 || i===14) this.note(t,138,.28,.31,'sine',out,42)
     if (i===4 || i===12) {
-      this.hiss(t,.17,2450,.17,out)
+      this.hiss(t,.17,2450,.123-.046*shade,out)
       this.note(t,198,.105,.09,'triangle',out,128)
     }
-    if (i%2===0 || (i===15 && bar%2)) this.hiss(t,i===14?.14:.068,8200,i%4?.062:.031,out)
-  }
-  metal(t,n,g) {
-    const f = hz(n)
-    this.hiss(t,.17,2240,.15*g,this.score)
-    for (const h of [1,2.14,3.28,5.18]) this.note(t,f*h,.42,.096*g/h,'sine',this.echo,f*h*.979,.002)
-  }
-  pursuit(t,step,i,bar,heat) {
-    const chord = minor[bar], root = chord[0], drive = (heat-1)/9, out = this.score
-    // A 3+3+2 pulse gradually moves off the grid. The seven-note figure
-    // rotates against it, while the strings trade places in the stereo field.
-    const pulse = (bar%2 && heat>=3?[0,3,5,8,10,13,15]:[0,3,6,8,11,14])
-    if (pulse.includes(i)) {
-      const n = root+(i===11?7:i>=14&&bar%2?-1:0)
-      this.note(t,hz(n),step*4,.254,'triangle',out)
-      this.note(t,hz(n),step*5,.158,'sine',out)
-      if (heat>=2) this.swell(t,n+12,step*1.36,.046+.04*drive,'bow',this.sides[0],n+11.89,.04)
+    if (i%2===0 || (i===15 && bar%2)) this.hiss(t,i===14?.14:.068,7100,i%4?.046:.024,out)
+    // Double strike of a cable-car bell, tuned to the fifth.
+    if (heat>1.4 && this.beat%64===32) {
+      for (const dt of [0,.25]) this.note(t+dt,hz(c[4]+24),.94,.042,'sine',this.echo)
     }
+  }
+  surge(t,step,i,bar,heat) {
+    const c=this.phrase, out=this.score, side=this.sides
+    const drive=clamp01((heat-7)/6), time=16*step
+    const orbit=heat>=12, ocean=heat>=10
     if (i===0) {
-      for (let j=1;j<=4;j++) {
-        const n = chord[j]
-        this.swell(t,n,step*18,.054,'choir',this.sides[j%2],n+(j%2?.09:-.08),.16)
+      this.swell(t,c[0]-12,time,.104,'sine',out,c[0]-12,.055)
+      this.swell(t,c[0],time*.84,.119,'horn',side[0],c[0],.072)
+      for (const j of [2,3,4]) {
+        const n=c[j]+(j===4&&ocean?12:0)
+        this.swell(t,n,time,.052+.031*drive,ocean?'choir':'bow',side[j%2],n,.21)
       }
-      if (heat>=2) this.swell(t,chord[5],step*19,.033+.024*drive,'bow',this.sides[1],chord[5]-.46,.47)
-      if (heat>=5) this.swell(t,root-12,step*13,.131,'sine',out,root-12.35,.06)
-    }
-    if (heat<4) {
-      for (const [pos,n] of shadowTune[bar%4]) if (pos===i) {
-        const f = hz(n-(heat>=2&&i>=10?1:0))
-        this.note(t,f,.48,.125,'triangle',this.echo,f*.992)
-        this.note(t,f*2.02,.32,.023,'sine',out)
+      if (this.beat===0 || bar===0 || bar===4) {
+        this.note(t,129,.87,.33,'sine',out,32)
+        this.hiss(t,.72,940,.1,out)
       }
-    } else if (i%2===0 || (heat>=7 && [3,9,15].includes(i))) {
-      const j = [1,2,3,2,4,3,2][Math.floor(this.beat/2)%7]
-      const n = chord[j]+(i%2?13:0)
-      this.swell(t,n,step*1.49,.07,'bow',this.sides[j%2],n-.17,.047)
     }
-    if (heat>=3 && bar%2 && (i===3||i===10)) {
-      // Two slowly diverging alert tones, part of the harmony.
-      const n = i===3?69:68
-      this.swell(t,n,step*5,.041,'sine',this.sides[0],n+.12)
-      this.swell(t,n+6,step*5,.025,'sine',this.sides[1],n+6.32)
+    // A low 3+3+2 figure under a much slower brass phrase. The growing
+    // sense of scale comes from the register, articulation and dynamics.
+    if ([0,3,6,8,11,14].includes(i)) {
+      const n=c[i===6||i===14?1:0]
+      this.note(t,hz(n),step*5,.238,'triangle',out)
+      this.swell(t,n+12,step*1.78,.09,'bow',side[1],n+12,.05)
     }
-    if (heat>=5 && (i===0||i===10&&bar%2)) {
-      for (const n of [root,root+7,root+13]) this.swell(t,n,step*(i?4:8),.09,'horn',this.sides[n%2],n-.25,.094)
+    if ([0,8].includes(i) || (drive>.28 && i===6) || (orbit && i===13)) {
+      this.note(t,118,.395,.297,'sine',out,36)
     }
-    if (heat>=7 && i===8) {
-      const n = chord[4]+12
-      this.swell(t,n-3,step*10,.041,'bow',this.sides[0],n+.35,.57)
-      this.swell(t,n,step*11,.035,'choir',this.sides[1],n-1,.59)
+    if (i===4 || i===12 || (orbit && bar%2 && i===15)) {
+      this.note(t,181,.276,.154,'triangle',out,78)
+      this.hiss(t,.243,1390,.143,out)
     }
-    if (heat>=8 && i===0) {
-      // In the Bay, two foghorns drift apart by a semitone underneath
-      // the moving string figure. The second voice hangs over the barline.
-      this.swell(t,45,step*13,.082,'horn',this.sides[0],44.83,.28)
-      this.swell(t+step*5,45,step*15,.071,'horn',this.sides[1],46.04,.41)
-      if (heat>=9) this.swell(t,74,step*18,.041,'bow',this.sides[bar%2],80,.63)
+    if (i%2 && (drive>.3||i===7||i===15)) this.hiss(t,.076,4230,.04,out)
+    if (i===0 || i===10&&(bar%2||orbit)) {
+      for (const k of [0,1,3]) this.swell(t,c[k],step*(i?4:6),.085,'horn',side[k%2],c[k],.089)
     }
-    if (i===0 || i===6 || i===8 || heat>=6&&i===13) this.note(t,128,.35,.32,'sine',out,37)
-    if (i===4 || i===12 || heat>=5&&bar%2&&i===15) {
-      this.hiss(t,.21,1760,.148,out)
-      this.note(t,192,.24,.139,'triangle',out,103)
+    if (heat>=8 && i%2===0) {
+      const k = [2,3,4,3,2,4,3,1][i/2], n=c[k]+(ocean?12:0)
+      this.swell(t,n,step*1.63,.045+.018*drive,'bow',side[i/2%2],n,.12)
     }
-    if (i%2===1) this.hiss(t,.064,6390,.04+.03*drive,out)
-    if (heat>=4 && (i===10 || i===2&&bar%2)) this.metal(t,52-bar%4,.58+drive*.47)
-    if (heat>=6 && [9,11,14].includes(i)) this.note(t,174-i*3,.31,.151,'sine',out,49)
-    if (this.beat%128===96) {
-      // A cable-car bell, increasingly detuned.
-      for (const dt of [0,.25]) for (const h of [1,2.08,3.13])
-        this.note(t+dt,784*h*(1-dt*drive*.24),.95,.049/h,'sine',this.echo)
+    if (orbit || bar%2===0) this.theme(t,i,bar,.082+drive*.022,1,'choir')
+    if (orbit && heat>12.4 && (i===0||i===8)) {
+      const n=c[i?4:3]+12
+      this.swell(t,n,time*.49,.058,'bow',side[1],n,.36)
+      this.swell(t,n+12,time*.48,.026,'sine',side[0],n+12,.4)
     }
   }
-  horizon(t,step,i,bar,heat) {
-    const orbit = heat>=12, atlas = heat>=11, out = this.score
-    const root = (orbit?[38,37,38,32,38,39,37,32]:[38,39,34,37,38,32,34,37])[bar]
-    const duration = step*16
-    if (i===0) {
-      this.swell(t,root-12,duration*1.23,.147,'sine',out,root-12.49)
-      this.swell(t,root,duration,.117,'horn',this.sides[0],root-.26,.07)
-      const cluster = orbit?[12,18,25,31,32]:[12,19,25,30,36]
-      for (const [j,k] of cluster.entries()) {
-        const n = root+k, drift = j%2?-.36:.23
-        this.swell(t,n,duration*1.45,.062,orbit?'choir':'bow',this.sides[j%2],n+drift,.36)
-      }
-      // Overlapping glissandi trade octaves so the ascent never resolves.
-      for (const n of [43,55,67])
-        this.swell(t,n,duration*2,orbit?.044:.035,'bow',this.sides[bar%2],n+12,.48)
+  drift(t) {
+    const [root,fifth,star,span]=orbitals[this.driftIndex++%orbitals.length]
+    const side=this.sides[this.driftIndex%2], other=this.sides[1-this.driftIndex%2]
+    this.swell(t,root,span*.93,.061,'sine',this.score,root,.35)
+    this.swell(t+.28,fifth,span*.74,.036,'choir',side,fifth,.45)
+    if (star) {
+      this.swell(t+span*.37,star,span*.34,.024,'sine',other,star,.27)
+      this.note(t+span*.51,hz(star-12),1.91,.032,'sine',this.echo)
     }
-    if (orbit) {
-      const dread = heat-12
-      if (i===0||i===3||i===10&&dread>.46) {
-        this.note(t,i?81:108,.66,i?.19:.29,'sine',out,34)
-        this.hiss(t,.49,343,.143,out)
-      }
-      if (i===6 || i===13) {
-        const f = hz(i===6?81:75)
-        this.note(t,f,2.7,.059,'sine',this.echo,f*.968,.037)
-        this.note(t,f*1.018,2,.038,'sine',this.sides[1],f*1.061,.092)
-      }
-      if (i===7) {
-        this.swell(t,57,duration,.046+dread*.043,'choir',this.sides[0],58.2,.43)
-        this.swell(t,63,duration,.032+dread*.037,'bow',this.sides[1],62.3,.43)
-      }
-      return
-    }
-    // Slower brass and irregular iron strikes over a fast, relentless bass.
-    if ([0,3,7,8,11,14].includes(i)) {
-      const n = root+(i===7?1:i===11?6:0)
-      this.note(t,hz(n),step*5,.278,'triangle',out)
-      this.note(t,127,.33,.31,'sine',out,34)
-      this.swell(t,n+12,step*1.9,.104,'bow',this.sides[1],n+11.84,.033)
-    }
-    if ([0,7,13].includes(i)) {
-      this.metal(t,i?47:39,i?.67:1.13)
-      this.hiss(t,.43,631,.164,out)
-    }
-    if (i===8 || i===2&&bar%2) {
-      for (const k of [0,6,13]) this.swell(t,root+k,step*6,.103,'horn',this.sides[k%2],root+k-.94,.075)
-    }
-    if (atlas && i%2===0) {
-      const n = [74,75,69,68,69,75,74,80][i/2]
-      this.swell(t,n,step*1.7,.047,'bow',this.sides[i/2%2],n+.23,.12)
-    }
-    if (i%2) this.hiss(t,.12,3890,.066,out)
+    this.next=t+span
   }
   click() {
     if (!this.a || this.settings.muted || !this.settings.effects) return
@@ -459,21 +458,44 @@ export class Sound {
     this.note(t+.045,1174,.075,.075)
   }
   bite(ratio) {
-    if (!this.a || this.settings.muted) return
-    const t = this.a.currentTime
-    if (t-this.previous < .069) return
-    this.streak = t-this.previous<.45 ? (this.streak+1)%8 : 0
-    this.previous = t
-    const f = hz(62+[0,2,4,7,9,12,14,16][this.streak] - 3*this.phase)
-    const strength = .4+ratio*.6
-    this.note(t,f*.71,.16,.25*strength,'sine',this.sfx,f*1.9)
-    this.note(t+.028,f*2,.19,.09*strength,'triangle',this.sfx,f*2.04)
-    this.hiss(t,.085,1400,.13*strength,this.sfx)
-    this.note(t,113,.2,.23*strength,'sine',this.sfx,47)
+    const a=this.a
+    if (!a || this.settings.muted || !this.settings.effects || !(ratio>0)) return
+    const t=a.currentTime, weight=clamp01(ratio), since=t-this.previous
+    if (t<this.restUntil) return
+    // A shower of crumbs makes one impact. A much larger object arriving
+    // in the same frame can still put a single deeper accent under it.
+    const accent=weight>.73 && this.previousWeight<.38
+    if (since<(this.afterEarth?.224:.092) && !accent) return
+    this.streak=since<.36?this.streak+1:0
+    this.previous=t
+    this.previousWeight=weight
+    const volume=(.34+.66*Math.sqrt(weight))/(1+Math.min(this.streak,6)*.12)
+    const chord=(t<this.changeAt?this.lastChord:this.phrase)||D
+    const key=[2,3,4,3,2,4][this.streak%6]
+    const n=this.afterEarth ? [50,57,62,57][this.streak%4] : chord[key]+(this.tension<1?12:0)
+    const f=hz(n)
+    // The low thump, a short resonant pop and the octave answer all start
+    // from the animation's contact time, independent of the sequencer.
+    const g=volume*(this.afterEarth?.58:1)
+    this.note(t,158-31*weight,.139+.103*weight,.27*g,'sine',this.sfx,66-24*weight,.003)
+    const pop=a.createOscillator(), env=a.createGain()
+    pop.frequency.setValueAtTime(f*1.43,t)
+    pop.frequency.exponentialRampToValueAtTime(f*.67,t+.016)
+    pop.frequency.exponentialRampToValueAtTime(f,t+.047)
+    env.gain.setValueAtTime(0,t)
+    env.gain.linearRampToValueAtTime(.203*g,t+.004)
+    env.gain.linearRampToValueAtTime(.154*g,t+.047)
+    env.gain.exponentialRampToValueAtTime(.0001,t+.179+.088*weight)
+    pop.connect(env).connect(this.sfx)
+    pop.start(t)
+    pop.stop(t+.28)
+    if (!this.afterEarth) this.hiss(t,.062,2700-1150*weight,.102*g,this.sfx)
+    if (weight>.44 || !this.streak)
+      this.note(t+.031,f*2,.213,.085*g,'sine',this.sfx,f*2,.006)
   }
   erode(kind,force) {
     const a = this.a
-    if (!a || !this.running || this.settings.muted || !this.settings.effects || !(force>0)) return
+    if (!a || this.afterEarth || !this.running || this.settings.muted || !this.settings.effects || !(force>0)) return
     const t = a.currentTime
     if (t<this.nextErode || a.state!=='running') return
     const rand = Math.random, speed = Math.min(force,1)
@@ -508,27 +530,58 @@ export class Sound {
         .051*intensity,water?'sine':'triangle',this.terrain,base*(water?1.74:.59),.002)
     }
   }
+  earth() {
+    if (this.afterEarth || this.won) return
+    this.afterEarth=true
+    this.driftIndex=0
+    this.nearby.fill(0)
+    this.ambience.fill(0)
+    if (!this.a) return
+    const t=this.a.currentTime
+    this.cut(t)
+    this.terrain.gain.setTargetAtTime(0,t,.015)
+    this.next=t+4.52
+    this.restUntil=t+2.94
+    if (!this.running || this.settings.muted) return
+    if (this.settings.effects) {
+      this.note(t,171,1.32,.384,'sine',this.sfx,31,.004)
+      this.hiss(t,.92,580,.227,this.sfx)
+    }
+    if (!this.settings.music) return
+    // All of the orchestral registers meet on one D minor chord at impact.
+    // The upper voices fall away first. The long decay is followed by air.
+    for (const [j,n] of [26,38,45,50,57,62,65,69,74].entries()) {
+      const start=t+.08+j*.019
+      const voice=j<2?'sine':j<5?'horn':j<7?'bow':'choir'
+      this.swell(start,n,3.42-j*.191,j<3?.194:.118,voice,this.sides[j%2],n,.068)
+    }
+    for (const [j,n] of [62,65,69,74,81,86].entries()) {
+      this.note(t+.084+j*.074,hz(n),1.84,.132,'sine',this.echo,hz(n),.015)
+    }
+  }
   chime(won=false) {
     if (!this.a) return
     const t = this.a.currentTime
     if (!won) {
-      // Even the last transition holds the resolution until the win screen.
-      this.note(t,139,.94,.247,'sine',this.terrain,34)
-      this.hiss(t,.8,762,.143,this.terrain)
-      for (const [i,n] of [62,69,75].entries())
-        this.note(t+i*.113,hz(n),1.34,.122,'triangle',this.terrain,hz(n-.44))
+      if (this.afterEarth || this.settings.muted || !this.settings.effects) return
+      const c=(t<this.changeAt?this.lastChord:this.phrase)||D
+      this.note(t,139,.65,.185,'sine',this.terrain,41)
+      for (const k of [2,3,4]) this.note(t+(k-2)*.104,hz(c[k]+12),.79,.117,'sine',this.terrain)
       return
     }
+    if (this.won) return
     this.won = true
     this.levels()
-    // Let the original major third ring out. The coda has its own music
-    // fader because the game and sequencer are already paused here.
-    for (const [i,n] of [38,50,57,62,66,73,76,81].entries()) {
-      const delay = i*.097
-      this.swell(t+delay,n,3.32-delay,i<2?.136:.084,i<3?'horn':'choir',this.coda,n,.12)
-      this.note(t+delay,hz(n+12),.87,.157,'triangle',this.sfx)
+    if (this.settings.muted) return
+    // Sun. Bring the opening major third back once, with no beat or fanfare.
+    // The win dialog pauses gameplay, so this chord has its own music fader.
+    if (this.settings.music) for (const [i,n] of [38,45,50,57,62,69,74,78].entries()) {
+      const delay=i*.124
+      this.swell(t+delay,n,5.64-delay,i<3?.108:.069,i<3?'sine':'choir',this.coda,n,.18)
     }
-    this.note(t+.85,hz(86),2.06,.137,'sine',this.sfx)
-    this.note(t,174,.7,.19,'sine',this.sfx,41)
+    if (this.settings.effects) {
+      this.note(t,139,.84,.219,'sine',this.sfx,44)
+      this.note(t+.21,hz(74),2.06,.081,'sine',this.sfx)
+    }
   }
 }
