@@ -1,0 +1,72 @@
+import { browser, capturePath } from './chromium.mjs'
+import assert from 'node:assert/strict'
+
+// The injected helper fast-forwards the simulation using only 8-way movement.
+// Vite and the production bundle don't contain any test or level shortcuts.
+const simulation = `
+window.runTo = (limit) => {
+  const w = world, p = w.player
+  let next = 0, angle = 0
+  while(!w.finished && w.t<230 && p.d<limit) {
+    if(w.t>=next) {
+      let best = Infinity
+      for (const e of w.food) {
+        if (e.dead || e.hidden || p.d<e.min || p.d>e.max || p.d<e.size) continue
+        const range = Math.hypot(e.x-p.x,e.z-p.z)
+        const score = e.goal ? -1 : (p.d*.28+range)/e.size
+        if(score<best) {
+          angle = Math.atan2(e.z-p.z,e.x-p.x)
+          best = score
+        }
+      }
+      angle=Math.round(angle*4/Math.PI)*Math.PI/4
+      next = w.t+.21
+    }
+    for(const part of view.swallow) part.age+=1/36
+    for(const part of view.sparks) part.age+=1/36
+    w.step(Math.cos(angle),Math.sin(angle),1/36)
+    time+=1/36
+  }
+  return [phase, p.d, w.count, w.t, w.finished]
+}
+`
+const errors = []
+try {
+  const page = await browser.newPage({viewport:{width:1120,height:700}})
+  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
+  page.on('console',m=>{if (m.type()==='error') errors.push(m.text())})
+  await page.route('**/src/main.js*', async route=>{
+    const response = await route.fetch()
+    await route.fulfill({response,body:await response.text()+'\n'+simulation})
+  })
+  await page.goto('http://127.0.0.1:5173/',{waitUntil:'networkidle'})
+  await page.screenshot({path:capturePath('title')})
+  await page.click('[data-action=play]')
+  const snap = async name=>{
+    await page.waitForTimeout(320)
+    await page.screenshot({path:capturePath(name)})
+  }
+  for (const [stage,limit] of [['The Picnic',.62],['San Francisco',23],['Pacific Coast',26000],['World Tour',630000],['Outer Space',7400000]]) {
+    await page.waitForFunction(s=>document.querySelector('#level').innerText===s,stage,{timeout:18000})
+    await page.waitForTimeout(600)
+    console.log(stage, await page.evaluate(n=>window.runTo(n),limit))
+    await snap(stage)
+    if(stage==='The Picnic') {
+      await page.evaluate(()=>window.runTo(4))
+      continue
+    }
+    if(stage==='San Francisco') {
+      await page.evaluate(()=>window.runTo(570))
+      await snap('Bay')
+    }
+    const result = await page.evaluate(()=>window.runTo(Infinity))
+    console.log('Complete',result)
+    assert(result[4])
+  }
+  await page.waitForSelector('#dialogTitle',{timeout:16000})
+  await snap('won')
+  assert.match(await page.locator('#dialogTitle').innerText(),/Earth eaten/i)
+  await page.click('.dialog [data-action=play]')
+  assert.equal(await page.locator('#size').innerText(),'4 cm')
+  assert.deepEqual(errors,[])
+} finally { await browser.close() }

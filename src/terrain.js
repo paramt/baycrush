@@ -1,0 +1,293 @@
+// Solid terrain in metres. Each column is a run of material voxels, ending at
+// a free surface. Only exposed faces need drawing. Excavations live outside
+// the chunk cache, including after an entire district has left the screen.
+const { floor, round, ceil, min, max, abs, cos, sin } = Math
+const N = 32
+const ROW = 16777216
+const key = (i,j) => i+j*ROW
+function hash(x,z) {
+  let n = Math.imul(x, 0x58f38ded) ^ Math.imul(z, 0x7e8576b1)
+  n = Math.imul(n ^ n>>>15, 0x2c1b3c6d)
+  return (n ^ n>>>12) >>> 0
+}
+function hex(color) {
+  return typeof color==='string' ? parseInt(color.slice(1),16) : color
+}
+const shades = new Map()
+const paintColor = {r:0,g:0,b:0}
+// Store linear intensities. The same lighting is used for scenery and earth.
+function tint(rgb, brightness) {
+  let base = shades.get(rgb)
+  if (!base) {
+    const lin = n => ((n/255+.055)/1.055)**2.4
+    base = {r:lin(rgb>>16),g:lin(rgb>>8 & 255),b:lin(rgb & 255)}
+    shades.set(rgb,base)
+  }
+  paintColor.r = base.r*brightness
+  paintColor.g = base.g*brightness
+  paintColor.b = base.b*brightness
+  return paintColor
+}
+
+const strength = {cloth:.042,grass:.038,sand:.032,soil:.032,paint:.022,asphalt:.022,stone:.016,water:0}
+function material(type,rgb) {
+  if (type!=='block' && type!=='land') return type
+  const r=rgb>>16, g=rgb>>8 & 255, b=rgb & 255
+  if (rgb===0x60677a || rgb===0x495165) return 'asphalt'
+  if (b>r*1.32 && g>r*1.26) return 'water'
+  if (g>r*1.08 && g>b) return 'grass'
+  if (r>g && g>b*1.29) return type==='block' && r<225 ? 'paint':'sand'
+  return 'stone'
+}
+function strata(kind,k,noise) {
+  if (kind==='water') return k<2 ? 0x326777:0x224257
+  if (kind==='cloth' && k===1) return noise&1 ? 0x77805b:0x808961
+  if (kind==='sand' && k===1) return 0xb59269
+  if (kind==='asphalt' || kind==='paint' || kind==='stone') {
+    if (k===1) return noise&2 ? 0x716c66:0x626061
+    if (k===2) return 0x6e584a
+    return 0x514741
+  }
+  if (k<2) return 0x94613f
+  if (k<4) return noise&2 ? 0x775039:0x85533c
+  return 0x563c30
+}
+
+// Only terrain tiles are rasterized. Moving and freestanding objects have
+// their own, much finer, local lattices. Use world space for roads and paths
+// so adjacent patches always share a voxel edge, even at arbitrary rotations.
+function paint(chunk,e,m,pitch) {
+  const {i,j,height,colors,kinds} = chunk
+  const c = cos(e.ry), s = sin(e.ry)
+  const scale = e.scale/pitch, x = e.x/pitch-i-.5, z = e.z/pitch-j-.5
+  for (const part of m.parts) {
+    const cx = x+(c*part.x+s*part.z)*scale, cz = z+(c*part.z-s*part.x)*scale
+    const u = c*part.cs-s*part.sn, v = s*part.cs+c*part.sn
+    let a = part.a*.5*scale, b = part.c*.5*scale
+    // Preserve threads, lane dividers and street markings as one-voxel inlays.
+    if (e.terrain==='cloth' && pitch<.016) { a=max(.5,a); b=max(.5,b) }
+    if (e.terrain==='paint' && pitch<2) { a=max(.5,a); b=max(.5,b) }
+    const rx = abs(u)*a+abs(v)*b, rz = abs(u)*b+abs(v)*a
+    const left=max(0,ceil(cx-rx-1e-7)),right=min(N,ceil(cx+rx-1e-7))
+    const front=max(0,ceil(cz-rz-1e-7)),back=min(N,ceil(cz+rz-1e-7))
+    if (left>=right || front>=back) continue
+    const top=e.y+(part.y+part.b*.5)*e.scale
+    const rgb=hex(part.color), kind=material(e.terrain,rgb)
+    for (let q=front;q<back;q++) for (let t=left;t<right;t++) {
+      const n = q*N+t
+      if (top<height[n]-1e-8) continue
+      if (abs(u*v)>1e-7 && (abs((t-cx)*u-(q-cz)*v)>a || abs((t-cx)*v+(q-cz)*u)>b)) continue
+      height[n]=top
+      colors[n]=rgb
+      kinds[n]=kind
+    }
+  }
+}
+
+export class Terrain {
+  chunks = new Map()
+  cuts = new Map()
+  waves = new Map()
+  dug = 0
+  constructor(w) {
+    this.sources = w.entities.filter(e=>e.terrain)
+    this.sea = w.groundY ?? 0
+    this.background = hex(w.ground)
+    this.base = w.groundY===undefined ? 'grass':'water'
+    this.rescale(w.player.d)
+  }
+
+  rescale(d) {
+    // Doubling cell size coalesces eight solids. Keep the deepest surviving
+    // channel and discard sub-voxel scratches as the player grows.
+    const pitch = .005*2**floor(Math.log2(d/.04))
+    const ratio = pitch/this.pitch
+    if (ratio===1) return
+    const old = this.cuts
+    this.cuts = new Map()
+    for (const cut of old.values()) {
+      const i=floor(cut.i/ratio), j=floor(cut.j/ratio), k=key(i,j)
+      const depth=floor(cut.depth/ratio)
+      if (depth && (this.cuts.get(k)?.depth ?? 0)<depth) this.cuts.set(k,{i,j,depth})
+    }
+    this.pitch=pitch
+    this.waves.clear()
+    this.chunks.clear()
+  }
+
+  invalidate(e) {
+    const r=e.m.extent*e.scale, side=this.pitch*N
+    for (const [k,chunk] of this.chunks) {
+      const dx=chunk.i*this.pitch-e.x,dz=chunk.j*this.pitch-e.z
+      if (dx<=r && dz<=r && dx+side>=-r && dz+side>=-r) this.chunks.delete(k)
+    }
+  }
+
+  chunk(i,j,d) {
+    const id=key(i,j), held=this.chunks.get(id)
+    if (held && d<held.until) return held
+    if (this.chunks.size>=160) this.chunks.delete(this.chunks.keys().next().value)
+    const pitch=this.pitch, side=pitch*N, x=(i+.5)*side, z=(j+.5)*side
+    const tile = {
+      i:i*N,j:j*N,until:Infinity,
+      height:new Float64Array(N*N).fill(this.sea),
+      colors:new Uint32Array(N*N).fill(this.background),
+      kinds:new Array(N*N).fill(this.base),
+    }
+    for (const e of this.sources) {
+      if (e.dead || d>e.max) continue
+      const r=e.m.extent*e.scale+side*.5
+      if (abs(e.x-x)>r || abs(e.z-z)>r) continue
+      if (d<e.min) { tile.until=min(tile.until,e.min); continue }
+      let m=e.m
+      while (m.far && d>=m.farAt) m=m.far
+      tile.until=min(tile.until,m.farAt,e.max+Number.EPSILON*e.max)
+      paint(tile,e,m,pitch)
+    }
+    this.chunks.set(id,tile)
+    return tile
+  }
+
+  depth(x,z) {
+    const k=key(floor(x/this.pitch),floor(z/this.pitch))
+    return ((this.cuts.get(k) || this.waves.get(k))?.depth ?? 0)*this.pitch
+  }
+
+  waterAt(x,z,d) {
+    const i=floor(x/this.pitch), j=floor(z/this.pitch)
+    const tile=this.chunk(floor(i/N),floor(j/N),d)
+    return tile.kinds[(j-tile.j)*N+i-tile.i]==='water'
+  }
+
+  // The simulator and the renderer share tile ownership. Chips that leave a
+  // raised curb, woven cloth or a clifftop land on the actual exposed layer.
+  floorAt(x,z,d) {
+    const i=floor(x/this.pitch), j=floor(z/this.pitch)
+    const tile=this.chunk(floor(i/N),floor(j/N),d)
+    const slot=(j-tile.j)*N+i-tile.i
+    const store=tile.kinds[slot]==='water' ? this.waves:this.cuts
+    return tile.height[slot]-(store.get(key(i,j))?.depth || 0)*this.pitch
+  }
+
+  step(w,distance) {
+    const {x,z,d} = w.player
+    this.rescale(d)
+    // Water has no nutritional value and flows back into the wake.
+    for (const [k,cell] of this.waves) {
+      if (cell.time>w.t) continue
+      if (--cell.depth<=0) this.waves.delete(k)
+      else cell.time+=.085
+    }
+    if (!w.started || distance<d*.00008) return
+    const pitch=this.pitch, cx=x/pitch-.5, cz=z/pitch-.5
+    const r=d*.445/pitch, h=d*.31/pitch
+    let volume=0, tile, hits=0, nearest=Infinity
+    for (let j=floor(cz-r);j<=ceil(cz+r);j++) for (let i=floor(cx-r);i<=ceil(cx+r);i++) {
+      const n=hash(i,j), rr=((i-cx)**2+(j-cz)**2)/(r*r)
+      if (rr>1) continue
+      const target=round((1-rr)*h+.36+((n&15)/15-.5)*.68)
+      if (target<=0) continue
+      if (!tile || i<tile.i || i>=tile.i+N || j<tile.j || j>=tile.j+N) {
+        tile=this.chunk(floor(i/N),floor(j/N),d)
+      }
+      const slot=(j-tile.j)*N+(i-tile.i)
+      const kind=tile.kinds[slot], k=key(i,j), liquid=kind==='water'
+      const store=liquid ? this.waves:this.cuts
+      const cell=store.get(k)
+      if (liquid && cell) cell.time=w.t+.42
+      const old=cell?.depth || 0
+      if (old>=target) continue
+      store.set(k,{i,j,depth:target,time:w.t+.42})
+      hits+=target-old
+      volume+=(target-old)*strength[kind]
+      if (rr<nearest) { this.kind=kind; nearest=rr }
+      if (w.onDig) for (let level=old;level<target;level++) {
+        w.onDig((i+.5)*pitch,tile.height[slot]-(level+.5)*pitch,(j+.5)*pitch,pitch,
+          level ? strata(kind,level,n):tile.colors[slot],level && !liquid ? 'soil':kind,w)
+      }
+    }
+    this.dug+=hits
+    w.mass+=volume*pitch**3
+  }
+
+  draw(v,w,ground,span,aspect,angle,dist) {
+    const p=w.player, d=p.d
+    this.rescale(d)
+    const s=this.pitch/d, cx=p.x/this.pitch-.5, cz=p.z/this.pitch-.5
+    const c=cos(w.yaw), sn=sin(w.yaw), sa=sin(angle), ca=cos(angle)
+    const f=span*.5/dist, half=span*.5, margin=s*1.3
+    const far=(half+.32*(ca+f*sa))/(sa-f*ca)+1
+    const near=(half-.32*(ca-f*sa))/(sa+f*ca)+1
+    const wide=aspect*(half+far*ca*f)+1
+    const x0=floor((cx-(wide*c+near*sn)/s)/N), x1=floor((cx+(wide*c+far*sn)/s)/N)
+    const z0=floor((cz-(wide*sn+far*c)/s)/N), z1=floor((cz+(wide*sn+near*c)/s)/N)
+    for (let b=z0;b<=z1;b++) for (let a=x0;a<=x1;a++) {
+      const dx=((a+.5)*N-cx)*s,dz=((b+.5)*N-cz)*s
+      const radius=s*N*.72
+      if (abs(dx*c+dz*sn)>wide+radius || dz*c-dx*sn < -far-radius || dz*c-dx*sn>near+radius) continue
+      const tile=this.chunk(a,b,d)
+      for (let row=0;row<N;row++) {
+        const j=tile.j+row, z=(j-cz)*s
+        for (let col=0;col<N;col++) {
+          const i=tile.i+col, n=row*N+col, x=(i-cx)*s
+          const rx=x*c+z*sn, rz=z*c-x*sn
+          const height=(tile.height[n]-ground)/d
+          const proj=half-((height-.32)*sa+rz*ca)*f
+          if (abs(rx)>proj*aspect+margin || abs((height-.32)*ca-rz*sa)>proj+margin+.56) continue
+          const kind=tile.kinds[n], water=kind==='water', k=key(i,j)
+          const depth=(water ? this.waves:this.cuts).get(k)?.depth || 0
+          const bits=hash(i,j), noise=(bits&255)/255-.5
+          let top=height-s*depth, rgb=tile.colors[n], shade=1
+          if (depth) {
+            rgb=strata(kind,depth,bits)
+            shade=(.96+noise*.28)/(1+.16*depth)
+          } else if (water) {
+            const wave=sin(i*.33+j*.71+w.t*1.6)+sin(j*1.73-i*.13-w.t*1.4)
+            top+=s*(wave>1.2?.075:wave<-.8?-.09:0)
+            const light=max(0,1-abs(rx+half*.55)/(half*.75))
+            const glint=max(0,wave-1.47)*(.65+light)*((bits&7)<4?1:.17)
+            shade=.92+.081*wave+noise*.10+.085*light+glint
+            if (glint>.39) rgb=0xb0b5a8
+            else if (wave>1.78) rgb=0x81a9ac
+          } else if (kind==='cloth') {
+            const warp=((i^j)&1)
+            top+=s*(warp?.022:-.055)
+            shade=.96+noise*.13+warp*.065
+          } else if (kind==='grass') {
+            top+=s*((bits>>9 & 3)-2)*.063
+            shade=.97+noise*.18+((hash(i>>2,j>>2)&3)-1.5)*.032
+          } else {
+            const rough=kind==='sand'?.085:.038
+            top-=s*rough*(bits>>11 & 3)
+            shade=1+noise*.137
+          }
+          // Merge vertically contiguous material. Split out the surface and
+          // subsoil where a cut exposes the side of the stack.
+          // Skip buried faces. Keep full walls at chunk boundaries so a
+          // neighbouring tile can be evicted without leaving a visible seam.
+          const cuts=water ? this.waves:this.cuts
+          const exposed=cuts.size ? max(cuts.get(k+1)?.depth||0,cuts.get(k-1)?.depth||0,
+            cuts.get(k+ROW)?.depth||0,cuts.get(k-ROW)?.depth||0)-depth:0
+          let drop
+          if (col===0 || row===0 || col===N-1 || row===N-1) drop=max(.55,top+1)
+          else {
+            const h=tile.height
+            const edge=min(h[n-1],h[n+1],h[n-N],h[n+N])
+            const shore=tile.kinds[n-1]!==kind || tile.kinds[n+1]!==kind ||
+              tile.kinds[n-N]!==kind || tile.kinds[n+N]!==kind
+            drop=max(shore?.5:0,(h[n]-edge)/d+(max(0,exposed)+.53)*s)
+          }
+          if (exposed>1 && !water) {
+            const lip=kind==='cloth' && !depth ? .26*s:s
+            v.cube(x,top-.5*lip,z,s,lip,s,tint(rgb,shade))
+            top-=lip
+            drop-=lip
+            rgb=strata(kind,depth+1,bits)
+            shade=.76+noise*.2
+          }
+          v.cube(x,top-.5*drop,z,s,drop,s,tint(rgb,shade))
+        }
+      }
+    }
+  }
+}

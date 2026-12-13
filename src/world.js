@@ -1,0 +1,121 @@
+import { Terrain } from './terrain.js'
+
+// World units are metres. Keeping the simulation independent of Three makes
+// it possible to playtest the entire scale curve without a browser or a GPU.
+export const clamp = (x, lo, hi) => Math.max(lo, Math.min(x, hi))
+export function randomFrom(seed) {
+  return () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+}
+export function sizeText(d) {
+  const [n, unit] = d < 1 ? [d * 100, 'cm'] : d < 1000 ? [d, 'm'] : [d / 1000, 'km']
+  return (n < 10 ? Math.floor(n * 10) / 10 : Math.floor(n)).toLocaleString('en-US') + ' ' + unit
+}
+
+export class Model {
+  parts = []
+  extent = 0
+  top = 0
+  bottom = 0
+  farAt = Infinity
+  box(x,y,z,a,b,c,color,ry=0) {
+    const cs = Math.cos(ry), sn = Math.sin(ry)
+    this.parts.push({x,y,z,a,b,c,color,cs,sn})
+    this.extent = Math.max(this.extent, Math.hypot(x,z) + .5*Math.hypot(a,c))
+    this.top = Math.max(this.top, y+b/2)
+    this.bottom = Math.min(this.bottom, y-b/2)
+    return this
+  }
+}
+
+function remove(e, group) {
+  if (e.dead) return
+  e.dead = true
+  if (group) group.push(e)
+  if (e.children) for (const child of e.children) remove(child,group)
+}
+
+export class World {
+  entities = []
+  movers = []
+  food = []
+  ground = '#80c362'
+  yaw = 0
+  pace = () => 3.8
+  height = () => 0
+  start = [0,0]
+  t = 0
+  count = 0
+  started = false
+  finished = false
+  random = randomFrom(4031)
+  constructor(build, diameter, end) {
+    this.player = {x:0, z:0, d:diameter, vx:0, vz:0}
+    this.end = end
+    this.mass = diameter**3
+    build(this)
+    this.player.x = this.start[0]
+    this.player.z = this.start[1]
+    if (this.goal) this.end = this.goal.size
+    if (this.ground !== null) this.terrain = new Terrain(this)
+    this.step(0,0,0)
+  }
+  setup(opts) { Object.assign(this, opts) }
+  model() { return new Model() }
+  box(x,y,z,a,b,c,color,ry=0) {
+    return this.add(this.model().box(0,0,0,a,b,c,color), {x,y,z,ry})
+  }
+  add(m, opts = {}) {
+    const e = {m, x:0,y:0,z:0, ry:0,scale:1, min:0,max:Infinity, size:0, gain:1,
+      radius:(opts.size || 0)*.15, hidden:false,dead:false, ...opts}
+    this.entities.push(e)
+    if (e.update) this.movers.push(e)
+    if (e.size > 0) this.food.push(e)
+    if (e.goal) this.goal = e
+    return e
+  }
+  step(dx,dz,dt) {
+    if (this.finished) return
+    const p = this.player
+    const d = p.d
+    this.t += dt
+    if (dx || dz) this.started = true
+    const accel = 1 - Math.exp(-dt * 15)
+    const speed = this.pace(d) / Math.max(1, Math.hypot(dx,dz))
+    p.vx += (dx*speed-p.vx)*accel
+    p.vz += (dz*speed-p.vz)*accel
+    const [xmin,zmin,xmax,zmax] = this.bounds
+    const fromX = p.x, fromZ = p.z
+    p.x = clamp(p.x+p.vx*d*dt,xmin,xmax)
+    p.z = clamp(p.z+p.vz*d*dt,zmin,zmax)
+    if (this.constrain) [p.x,p.z] = this.constrain(p.x,p.z,d)
+    for (const e of this.movers) if (!e.dead) e.update(e,this.t,dt,d)
+    if (this.terrain) this.terrain.step(this, Math.hypot(p.x-fromX,p.z-fromZ))
+    this.response?.step(this,dt)
+    for (const e of this.food) {
+      if (e.dead || e.hidden || d < e.min || e.size > d) continue
+      const x = e.x-p.x, z = e.z-p.z
+      const r2 = x*x+z*z
+      if (this.started && r2 <= (d*.5 + e.radius)**2) {
+        // Keep the components that are still present for the suction effect.
+        const group = e.children ? [] : null
+        remove(e,group)
+        if (this.terrain) {
+          if (group) {
+            for (const part of group) if (part.terrain) this.terrain.invalidate(part)
+          } else if (e.terrain) this.terrain.invalidate(e)
+        }
+        this.mass += .65*e.gain*(e.size**3)
+        this.count++
+        this.response?.eaten(this,e)
+        this.onEat?.(e,group)
+        if (e.goal) { this.finished = true; break }
+      }
+    }
+    p.d += (Math.cbrt(this.mass) - d) * (1 - Math.exp(-10*dt))
+    if (this.heading) this.yaw = this.heading(p.d)
+    if (!this.goal && p.d >= this.end) this.finished = true
+  }
+}
