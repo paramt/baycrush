@@ -1,7 +1,7 @@
-import { World, clamp, sizeText } from './world.js'
+import { clamp, sizeText } from './world.js'
 import { View } from './view.js'
 import { Sound } from './sound.js'
-import { stages } from './stages.js'
+import { stages, atScale, locationName } from './stages.js'
 import { icon } from './icons.js'
 import { logo } from './logo.js'
 import { Bay } from './bay.js'
@@ -69,7 +69,7 @@ function showMenu(visible) {
   if (visible) lastBayFrame = -Infinity
   ui.hud.hidden = ui.pause.hidden = visible
   ui.world.hidden = visible
-  ui.wash.style.opacity = 0
+  for (const animation of ui.wash.getAnimations()) animation.cancel()
 }
 
 function sizeHUD() {
@@ -77,9 +77,17 @@ function sizeHUD() {
   const label = sizeText(d)
   if (label!==lastSize) ui.size.textContent = lastSize = label
   if (phase===0 && d>=4 && sound.phase===0) {
-    announce('San Francisco')
+    announce(locationName(world,phase))
     sound.phase = 1
     sound.chime()
+  }
+  // Avoid flickering between nearby names along a winding shoreline.
+  const place=locationName(world,phase)
+  if (place!==candidate) {
+    candidate=place
+    candidateSince=world.t
+  } else if (world.t-candidateSince>.7 && ui.level.textContent!==place) {
+    ui.level.innerHTML=icon('pin')+place
   }
   const start = stages[phase][1]
   const percent = clamp(Math.log(d/start)/Math.log(world.end/start),0,1)*100
@@ -102,7 +110,8 @@ function eat(e,group) {
   view.eat(e,world,group)
   const ratio = e.size/world.player.d
   if (ratio>.12) sound.bite(ratio)
-  if (!e.goal && (world.t-lastPop < .42 || ratio<.3)) return
+  if (e.signature) sound.chime()
+  if (!e.goal && !e.signature && (world.t-lastPop < .42 || ratio<.3)) return
   lastPop = world.t
   ui.pickup.textContent = e.name
   for (const a of ui.pickup.getAnimations()) a.cancel()
@@ -114,13 +123,12 @@ function eat(e,group) {
   ],{duration:e.goal?1400:720,easing:'ease-out'})
 }
 
-function enter(stage) {
+function enter(stage,previous) {
   phase = stage
-  const [build,d,end,title] = stages[stage]
-  world = new World(build,d,end)
+  world = atScale(stage,previous)
   world.onEat = eat
   world.onEvent = (type,volume)=>sound.event(type,volume)
-  sound.react(d,world.response.audio)
+  sound.react(world.player.d,world.response.audio)
   view.enter(world)
   view.motion = settings.motion
   sound.phase = phase===0 ? 0 : phase+1
@@ -128,12 +136,32 @@ function enter(stage) {
   lastPop = -2
   lastSize = ''
   ui.tips.style.opacity = phase===0?1:0
-  announce(title,phase>0)
+  announce(stages[stage][3],phase>0)
   sizeHUD()
   view.render(world,0)
 }
 
+// Keep input live through changes of scale. The outgoing frame dissolves
+// over the new detail level while the character continues moving.
+function zoomOut() {
+  if (settings.motion) {
+    const {wash,world:canvas}=ui
+    wash.width=canvas.width
+    wash.height=canvas.height
+    wash.getContext('2d').drawImage(canvas,0,0)
+  }
+  enter(phase+1,world)
+  if (settings.motion) ui.wash.animate([
+    {opacity:1,transform:'scale(1)'},
+    {opacity:0,transform:'scale(.82)'}
+  ],{duration:460,easing:'ease-out'})
+  previousFrame=performance.now()
+}
+
+let candidate, candidateSince
 function announce(title,banner=true) {
+  candidate=title
+  candidateSince=world.t
   ui.level.innerHTML = icon('pin')+title
   ui.banner.hidden = true
   if (banner) {
@@ -185,25 +213,15 @@ function frame(now) {
   if (!playing) return
   const dt = clamp((now-previousFrame)*.001,0,.09)
   previousFrame = now
-  if (world.finished) {
-    const won = phase===stages.length-1
-    const duration = won ? 2.16 : world.goal ? 1.64 : .77
-    const t = Math.min(1,(transition+=dt)/duration)
-    if (!won && t>.68) ui.wash.style.opacity = (t-.68)/.32
-    if (won && t>.55) {
+  if (world.finished && phase===stages.length-1) {
+    const t = Math.min(1,(transition+=dt)/2.16)
+    if (t>.55) {
       ui.hud.hidden = $('.tools').hidden = true
     }
-    view.render(world,dt,settings.motion?t:won && t>=1?1:0)
+    view.render(world,dt,settings.motion?t:t>=1?1:0)
     if (t>=1) {
-      if (won) {
-        canContinue = false
-        showDialog('won')
-      } else {
-        enter(phase+1)
-        ui.wash.style.opacity = 0
-        ui.wash.animate([{opacity:1},{opacity:0}],{duration:410,easing:'ease-out'})
-        previousFrame = performance.now()
-      }
+      canContinue = false
+      showDialog('won')
     }
     return
   }
@@ -221,7 +239,10 @@ function frame(now) {
   if (world.started && phase===0) ui.tips.style.opacity = 0
   sizeHUD()
   view.render(world,dt)
-  if (world.finished) sound.chime()
+  if (world.finished) {
+    sound.chime()
+    if (phase<stages.length-1) zoomOut()
+  }
 }
 
 const button = (action,label,glyph,primary=false) => '<button data-action="'+action+'" class="pixel '+(primary?'primary':'secondary')+'">'+icon(glyph)+label+'</button>'
@@ -238,7 +259,7 @@ function showDialog(type) {
     body = '<div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> &nbsp; or &nbsp; <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd></div>'+
       '<p>Move with the keys, hold the mouse button to steer, or drag on a touchscreen.</p>'+
       '<p>Carve through the ground as you move. Glide over anything smaller than you to eat it and grow.</p>'+
-      '<p>You’re invincible. Even the units sent to stop you can be eaten. Swallow the Golden Gate Bridge and keep growing until you eat Earth!</p>'+
+      '<p>Explore in any direction. You’re invincible, and even the units sent to stop you can be eaten. Grow big enough to swallow Earth!</p>'+
       button(fromPause?'back':'play',fromPause?'Back':'Play','play',true)
   } else if (type==='settings') {
     title = 'Settings'

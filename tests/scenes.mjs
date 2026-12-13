@@ -1,20 +1,26 @@
 // Exercise the actual WebGL view at a spread of player scales without
 // adding teleportation or developer controls to a release build.
-import { browser, capturePath } from './chromium.mjs'
+import { gameUrl, browser, capturePath } from './chromium.mjs'
 import assert from 'node:assert/strict'
 const pages = [
   ['gingham',0,.04,0,-8,0], ['weave',0,.049,0,-8,38],
   ['dirt',0,1.1,4,-6,50], ['street',0,6.9,43,0,46], ['city',0,22,-39,63,48],
   ['bridge',0,242,-1380,-1480,0], ['ocean',0,350,-1660,-1690,64],
   ['coast',1,16300,14200,-42000,43], ['atlas',2,470000,-12600000,-4400000,40],
-  ['orbit',3,5900000,0,0,0]
+  ['orbit',3,5900000,0,0,0],
+  ['tiny-lawn',0,.076,7,-7,20], ['tiny-curb',0,.12,41,-9,20],
+  ['marin',0,360,-2590,-4140,6], ['inland',0,72,15420,22240,40],
+  ['coastal-edge',0,1180,-1970,970,0], ['far-sea',0,470,-63020,3120,55],
+  ['west',1,97500,-2390000,450800,22], ['east',1,39000,3150000,318000,12],
+  ['dateline',2,580000,14092861,3061020,14], ['ice',2,480000,3709000,7031990,24],
+  ['moonfield',3,5200000,537600000,-131500000,16],
 ]
 const errors = []
 try {
   const page = await browser.newPage({viewport:{width:1152,height:720}})
   page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
   page.on('console',m=>{if (m.type()==='error') {console.error(m.text());errors.push(m.text())}})
-  const url = 'http://127.0.0.1:5173/'
+  const url = gameUrl
   await page.route(url, route=>route.fulfill({contentType:'text/html',body:'<body style="margin:0;background:#131f25"><canvas></canvas></body>'}))
   await page.goto(url)
   await page.evaluate(async()=>{

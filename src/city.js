@@ -358,7 +358,9 @@ function cityBlocks(w,pick,kit,lawnItems) {
   }
   combine(w,groups,kit.empty)
   return (x,z)=>{
-    const block = surface.get(key(round(x/W),round(z/D)))
+    const i=round(x/W), j=round(z/D)
+    if (!onLand(i,j)) return sea
+    const block = surface.get(key(i,j))
     return block && !block.dead ? block.y : sea
   }
 }
@@ -419,22 +421,15 @@ export function city(w) {
   // One coordinate system from the first crumb through the Golden Gate.
   park(w)
   const lawnItems = w.entities.slice()
-  const picnicLimit = w.constrain
   const pick = a=>a[floor(w.random()*a.length)]
   w.setup({
-    bounds:[-3280,-3280,3540,3320],
     ground:'#43889c', groundY:sea,
     heading(d) {
       const a=clamp(Math.log(d/1.6)/1.68,0,1)
-      return .54*a*a*(3-2*a)
+      const b=clamp(Math.log(2300/d)/1.87,0,1)
+      return .54*a*a*(3-2*a)*b*b*(3-2*b)
     },
-    pace: d=>3.8 - 2*clamp(d/1100,0,1),
-    constrain(x,z,d) {
-      if(d<4) return picnicLimit(x,z,d)
-      if(d>=75) return [x,z]
-      const r=120+10*d+max(0,d-25)**2*1.1
-      return [clamp(x,-r,r),clamp(z,-r*.8,r*.8)]
-    },
+    pace: d=>3.8 - 2*clamp(min(d/1100,(2500-d)/1400),0,1),
   })
   const assets = kit(w,pick)
   w.height=cityBlocks(w,pick,assets,lawnItems)
@@ -480,7 +475,6 @@ function pedestrians(w) {
 function bay(w,pick) {
   function landmass(name,x,z,size,outline,region) {
     const m=w.model()
-    const children=[]
     // Tuple per 230 m band: centre, width, terrace elevation.
     for(let i=0;i<outline.length;i++){
       const [cx,width,h]=outline[i], u=(i-(outline.length-1)/2)*230
@@ -509,33 +503,7 @@ function bay(w,pick) {
         }
       }
     }
-    // Extend the mainland past the playable area as the camera rises.
-    // These distant terraces disappear with the adjoining section of coast.
-    if(region==='east' || region==='south' || region==='marin'){
-      const coast=w.model()
-      for(let j=0;j<32;j++) {
-        const north = region==='marin'
-        const south = region==='south'
-        const u = north ? -1360-j*420 : south ? 1015+j*420 : -6550+j*420
-        const bend = 170*Math.sin(j*1.8)+120*Math.sin(j*.74)
-        const mid = north ? -1220-j*88 : south ? -325+j*113 : 5210
-        const width = north ? 3970+j*145 : south ? 2400+j*91 : 9280+abs(j-15)*61
-        let left = mid-width*.5+bend
-        const right = mid+width*.5
-        if(!south && !north && j>=10 && j<=20) left = 2030
-        coast.box((left+right)*.5,-1,u,right-left+170,3.4,420,'#67c7bd')
-        coast.box((left+right)*.5,9,u,right-left,22,420,j%2 ? '#78ac5f':'#77ac60')
-        for(let t=0;t<17;t++){
-          const xx = left+(right-left)*(t+w.random())/17
-          const H = 58+152*w.random()
-          const l = 62+w.random()*247
-          coast.box(xx,H*.51,u,(right-left)/17,H,420,pick(lawn))
-          coast.box(xx,H,u+317*w.random()-157,l,88,l,pick(evergreen))
-        }
-      }
-      children.push(w.add(coast,{terrain:'land',x,z,min:106}))
-    }
-    return w.add(m,{terrain:'land',name,x,z,size,radius:size*.41,gain:.62,children})
+    return w.add(m,{terrain:'land',name,x,z,size,radius:size*.41,gain:.62})
   }
 
   landmass('Marin Headlands',-1570,-3190,851,[
@@ -598,7 +566,7 @@ function bay(w,pick) {
   }
   // Golden Gate (Presidio to Marin), Bay Bridge (Rincon to Yerba Buena)
   // and the eastern span towards Oakland.
-  function crossing(m,name,x1,z1,x2,z2,size,goal=false) {
+  function crossing(m,name,x1,z1,x2,z2,size,signature=false) {
     const ry=Math.atan2(x2-x1,z2-z1)
     const x=(x1+x2)*.5, z=(z1+z2)*.5
     const children=[]
@@ -615,7 +583,7 @@ function bay(w,pick) {
           }}))
       }
     }
-    w.add(m,{x,z,y:sea,ry,name,children,size,goal,radius:length*.23})
+    w.add(m,{x,z,y:sea,ry,name,children,size,signature,gain:signature?2.3:1,radius:length*.23})
   }
   crossing(landmarks.suspension(w,true),'Golden Gate Bridge',-1640,-2164,-1210,-1216,1210,true)
   crossing(landmarks.suspension(w,false),'Bay Bridge',1936,-1110,1250,-328,712)

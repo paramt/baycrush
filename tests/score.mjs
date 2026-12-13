@@ -1,6 +1,6 @@
 // Render the game's own synth graph in Chromium. Stepping the scheduler
 // ahead lets us examine long transitions without waiting for real time.
-import { browser } from './chromium.mjs'
+import { gameUrl, browser } from './chromium.mjs'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,7 +11,7 @@ const rate=24000
 const diameters=[.04,1,5,21,390,30000,5000000]
 try {
   const page=await browser.newPage()
-  await page.goto('http://127.0.0.1:5173/src/sound.js')
+  await page.goto(gameUrl+'src/sound.js')
   const {stats,pcm}=await page.evaluate(async ({preview,diameters,rate})=>{
     const {Sound}=await import('/src/sound.js')
     const length=4*rate, frames=diameters.length*length

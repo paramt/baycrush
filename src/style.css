@@ -116,7 +116,7 @@ kbd:last-child{margin-right:.45em}
 #banner{top:22%;font-size:clamp(36px,7vh,92px);text-transform:uppercase;letter-spacing:.02em}
 #stick{width:110px;height:110px;border-radius:100%;background:#1c302e55;position:absolute;border:3px solid #f8ead6a8;transform:translate(-50%,-50%);display:grid;place-items:center}
 #stick div{border-radius:100%;width:46px;height:46px;background:#fff3ddf0;border:3px solid var(--ink);box-shadow:0 4px #14191770}
-#wash{background:#ebe2ce;opacity:0}
+#wash{opacity:0}
 #overlay{display:grid;place-items:center;background:#101b21a1;backdrop-filter:blur(6px);padding:16px}
 .dialog{
   --btn:min(290px,72vw,48vh);--cut:7px;

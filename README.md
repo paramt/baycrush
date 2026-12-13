@@ -15,18 +15,18 @@ Open **[dist/Baycrush.html](dist/Baycrush.html)** in a WebGL 2 browser to play o
 | Toggle audio | M or the speaker button |
 | Change music, effects, camera motion or fullscreen | Settings on the title screen or pause menu |
 
-The readout shows your diameter and the meter tracks growth within the current map. The Golden Gate Bridge takes you out across the Pacific Coast. Eat Earth to win. The game has no target selection or directions to pickups. Only audio and camera preferences persist between sessions.
+Explore in any direction, even when you're still tiny. The readout shows diameter and the meter tracks growth toward the next zoom level. The Golden Gate Bridge is an optional feast. You can follow the coast, cross the Pacific, roam inland or circle the globe. Once you're in space, swallow Earth to win. The game gives no directions to pickups. Only audio and camera preferences persist between sessions.
 
 ## Local development
 
-Use a current Node.js release with npm. The development server starts with `npm run dev -- --host 127.0.0.1`. The standard production build is in `dist/index.html` with its accompanying assets. The portable edition is assembled separately from that same build.
+Use a current Node.js release with npm. Run `npm run dev -- --host 127.0.0.1` to play this worktree at [localhost on port 5174](http://127.0.0.1:5174/). That keeps the original game on port 5173 independent. The standard production build is in `dist/index.html` with its accompanying assets. The portable edition is assembled separately from that same build.
 
-- `npm test` exercises voxel geometry, terrain cuts, cache eviction, debris, water refill and growth through the final Earth collision. It checks the crowd response, harmless impacts, all ten responder pickups and repeated waves.
-- `npm run test:chaos` checks twelve encounters in the browser and renders the score at seven sizes. Run `node tests/score.mjs --preview` for a 28-second audio sample in the temporary folder. Both use the dev server on port 5173.
-- `npm run test:browser` uses the dev server on port 5173 for UI, audio and touch checks and an accelerated end-to-end run.
+- `npm test` exercises voxel geometry, erosion, water, crowds, responder pickups and growth through the final Earth collision. It also drives across former boundaries, circles the globe and revisits previously eaten objects.
+- `npm run test:chaos` checks twelve encounters in the browser and renders the score at seven sizes. Run `node tests/score.mjs --preview` for a 28-second audio sample in the temporary folder.
+- `npm run test:browser` covers UI, audio, touch and an accelerated end-to-end run.
 - `npm run test:scenes` renders a set of repeatable views from the picnic through orbit for visual checks.
 - `npm run test:offline` runs the browser controls against the standalone file with networking disabled. Build the game first.
 
-The browser checks use Playwright Core. Set the CHROME environment variable to a Chromium executable if neither the usual macOS installation nor Playwright's Chromium is available. Test captures go to the OS temporary folder.
+The browser checks use Playwright Core and the development server on port 5174. You can override the address with BAYCRUSH_URL. Set the CHROME environment variable to a Chromium executable if neither the usual macOS installation nor Playwright's Chromium is available. Test captures go to the OS temporary folder.
 
 See [World design](WORLD.md) for the voxel simulation, geography and rendering details. Third-party licenses ship in dist/LICENSES.txt and inside the portable HTML.

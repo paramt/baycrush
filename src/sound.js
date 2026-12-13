@@ -480,7 +480,9 @@ export class Sound {
     this.nextErode = t+.126-.07*speed+rand()*.049
     const [band,decay,gain,pitch] = surfaces[kind] || surfaces.soil
     const water = kind==='water', hard = pitch && !water
-    const intensity = Math.sqrt(speed)*(.71+rand()*.36)*(t-this.previous<.11?.58:1)
+    // About 11 dB below the former mix for ground, including the short
+    // chips and splashes. The response and pickup sounds use their own gain.
+    const intensity = .28*Math.sqrt(speed)*(.71+rand()*.36)*(t-this.previous<.11?.58:1)
     const f = band*(.71+rand()*.5+.13*speed), duration = decay*(.84+rand()*.37)
     // As the material gives way, the scrape darkens. Softer surfaces
     // overlap slightly, while brittle ones break into short, bright grains.

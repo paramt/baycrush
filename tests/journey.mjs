@@ -1,4 +1,4 @@
-import { browser, capturePath } from './chromium.mjs'
+import { gameUrl, browser, capturePath } from './chromium.mjs'
 import assert from 'node:assert/strict'
 
 // The injected helper fast-forwards the simulation using only 8-way movement.
@@ -39,7 +39,7 @@ try {
     const response = await route.fetch()
     await route.fulfill({response,body:await response.text()+'\n'+simulation})
   })
-  await page.goto('http://127.0.0.1:5173/',{waitUntil:'networkidle'})
+  await page.goto(gameUrl,{waitUntil:'networkidle'})
   await page.screenshot({path:capturePath('title')})
   await page.click('[data-action=play]')
   const snap = async name=>{

@@ -1,4 +1,4 @@
-import { browser, capturePath } from './chromium.mjs'
+import { gameUrl, browser, capturePath } from './chromium.mjs'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 const errors = []
@@ -26,7 +26,7 @@ try {
     await page.context().setOffline(true)
     page.on('request', r=>{if (r.resourceType()!=='document' && !r.url().startsWith('data:')) errors.push(r.url())})
   }
-  await page.goto(offline ? pathToFileURL('dist/Baycrush.html').href : 'http://127.0.0.1:5173/',{waitUntil:'networkidle'})
+  await page.goto(offline ? pathToFileURL('dist/Baycrush.html').href : gameUrl,{waitUntil:'networkidle'})
   const snap = async name=>{
     await page.waitForTimeout(320)
     const file = capturePath(name)

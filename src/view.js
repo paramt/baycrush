@@ -103,9 +103,30 @@ function firmament() {
     tint.push(.7*light,.85*light,light)
   }
   const geo = new T.BufferGeometry()
-  geo.setAttribute('position', new T.Float32BufferAttribute(coords,3))
+  const pos=new T.Float32BufferAttribute(coords,3).setUsage(T.DynamicDrawUsage)
+  geo.setAttribute('position',pos)
   geo.setAttribute('color', new T.Float32BufferAttribute(tint,3))
-  return new T.Points(geo,new T.PointsMaterial({size:2.5,vertexColors:true,sizeAttenuation:false}))
+  const stars=new T.Points(geo,new T.PointsMaterial({size:2.5,vertexColors:true,sizeAttenuation:false}))
+  stars.frustumCulled=false
+  stars.scroll=(x,z)=>{
+    // Wrap individual stars far beyond the viewport, not the camera.
+    for (let i=0;i<coords.length;i+=3) {
+      const u=coords[i]-x/8000000,v=coords[i+2]-z/8000000
+      pos.array[i]=u-100*Math.round(u/100)
+      pos.array[i+2]=v-72*Math.round(v/72)-8
+    }
+    pos.needsUpdate=true
+  }
+  return stars
+}
+
+function cameraFloor(w) {
+  const {x,z,d}=w.player
+  const y=w.height(x,z)
+  if (d>=1 || !w.terrain) return y
+  // A curb can be several character diameters high at the picnic scale.
+  const surface=w.terrain.surfaceAt(x,z,d)
+  return surface+(y-surface)*T.MathUtils.smoothstep(d,.28,1)
 }
 
 export class View {
@@ -166,7 +187,7 @@ export class View {
     this.space = w.ground === null
     this.vox.mesh.rotation.y = w.yaw
     this.hero.group.position.set(0,0,0)
-    this.ground = w.height(w.player.x,w.player.z)
+    this.ground = cameraFloor(w)
     this.scene.fog = w.heading ? new T.Fog(0xb8bfba, 12, 22) : null
     this.stars.visible = this.space
     this.sun.intensity = this.space ? 3.18 : 2.84
@@ -208,7 +229,8 @@ export class View {
   }
   render(w,dt,transition=0) {
     const p = w.player, d = p.d
-    this.ground += (w.height(p.x,p.z) - this.ground)*(1-Math.exp(-dt*9))
+    const rise=cameraFloor(w)-this.ground
+    this.ground += rise*(Math.abs(rise)>d ? 1:1-Math.exp(-dt*9))
     const ground = this.ground, cY = Math.cos(w.yaw), sY = Math.sin(w.yaw)
     this.vox.mesh.rotation.y = w.yaw
     const camera = this.camera
@@ -238,10 +260,7 @@ export class View {
     }
     camera.lookAt(rumble*Math.sin(this.clock*42),.32+rumble*Math.cos(this.clock*51),0)
     camera.updateMatrixWorld()
-    if (this.space) {
-      this.stars.position.x = -p.x/8000000
-      this.stars.position.z = -p.z/8000000-8
-    }
+    if (this.space) this.stars.scroll(p.x,p.z)
     const v = this.vox
     v.reset()
     w.terrain?.draw(v,w,ground,span,camera.aspect,angle,dist)
